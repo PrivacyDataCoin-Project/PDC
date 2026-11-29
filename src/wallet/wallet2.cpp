@@ -22,6 +22,7 @@ using namespace epee;
 #include "string_coding.h"
 #define KEEP_WALLET_LOG_MACROS
 #include "wallet2.h"
+#include "sweep_selection.h"
 #include "currency_core/currency_format_utils.h"
 #include "currency_core/bc_offers_service_basic.h"
 #include "rpc/core_rpc_server_commands_defs.h"
@@ -8785,11 +8786,15 @@ void wallet2::sweep_below(size_t fake_outs_count, const currency::account_public
   ftp.tx_outs_attr = CURRENCY_TO_KEY_OUT_RELAXED;
   ftp.unlock_time = 0;
 
-  enum try_construct_result_t { rc_ok = 0, rc_too_few_outputs = 1, rc_too_many_outputs = 2, rc_create_tx_failed = 3 };
-  auto get_result_t_str = [](try_construct_result_t t) -> const char*
-    { return t == rc_ok ? "rc_ok" : t == rc_too_few_outputs ? "rc_too_few_outputs" : t == rc_too_many_outputs ? "rc_too_many_outputs" : t == rc_create_tx_failed ? "rc_create_tx_failed" : "unknown"; };
+  using try_construct_result_t = detail::sweep_trial_result;
+  const auto rc_ok = try_construct_result_t::ok;
+  const auto rc_too_few_outputs = try_construct_result_t::too_few;
+  const auto rc_too_many_outputs = try_construct_result_t::too_many;
+  auto get_result_t_str = [rc_ok, rc_too_few_outputs, rc_too_many_outputs](try_construct_result_t t) -> const char*
+    { return t == rc_ok ? "rc_ok" : t == rc_too_few_outputs ? "rc_too_few_outputs" : t == rc_too_many_outputs ? "rc_too_many_outputs" : "unknown"; };
 
-  auto try_construct_tx = [this, &selected_transfers, &rpc_get_random_outs_resp, &fake_outs_for_selected_transfers, &fee, &destination_addr]
+  auto try_construct_tx = [this, &selected_transfers, &rpc_get_random_outs_resp, &fake_outs_for_selected_transfers, &fee, &destination_addr,
+    rc_ok, rc_too_few_outputs, rc_too_many_outputs]
   (size_t st_index_upper_boundary, currency::finalize_tx_param& ftp, uint64_t& amount_swept) -> try_construct_result_t
     {
       amount_swept = 0;
@@ -8882,11 +8887,6 @@ void wallet2::sweep_below(size_t fake_outs_count, const currency::account_public
       {
         return rc_too_many_outputs;
       }
-      catch (...)
-      {
-        return rc_create_tx_failed;
-      }
-
       return rc_ok;
     };
 
@@ -8899,51 +8899,22 @@ void wallet2::sweep_below(size_t fake_outs_count, const currency::account_public
   if (res == rc_too_many_outputs)
   {
     WLT_LOG_L1("sweep_below: first try of try_construct_tx(" << st_index_upper_boundary << ") returned " << get_result_t_str(res));
-    size_t low_bound = 0;
-    size_t high_bound = st_index_upper_boundary;
-    currency::finalize_tx_param ftp_ok = ftp;
-    for (;;)
+    currency::finalize_tx_param ftp_ok{};
+    uint64_t amount_swept_ok = 0;
+    const bool found_valid_tx = detail::find_sweep_subset(st_index_upper_boundary, [&](size_t count)
     {
-      if (low_bound + 1 >= high_bound)
+      const auto trial = try_construct_tx(count, ftp, amount_swept);
+      WLT_LOG_L1("sweep_below: try_construct_tx(" << count << ") returned " << get_result_t_str(trial));
+      if (trial == rc_ok)
       {
-        st_index_upper_boundary = low_bound;
-        res = rc_ok;
-        ftp = ftp_ok;
-        break;
-      }
-      st_index_upper_boundary = (low_bound + high_bound) / 2;
-      try_construct_result_t res = try_construct_tx(st_index_upper_boundary, ftp, amount_swept);
-      WLT_LOG_L1("sweep_below: try_construct_tx(" << st_index_upper_boundary << ") returned " << get_result_t_str(res));
-      if (res == rc_ok)
-      {
-        low_bound = st_index_upper_boundary;
         ftp_ok = ftp;
+        amount_swept_ok = amount_swept;
       }
-      else if (res == rc_too_many_outputs)
-      {
-        high_bound = st_index_upper_boundary;
-      }
-      else
-        break;
-    }
-  }
-
-  if (res != rc_ok)
-  {
-    uint64_t amount_min = UINT64_MAX, amount_max = 0, amount_sum = 0;
-    for (auto& i : selected_transfers)
-    {
-      uint64_t amount = m_transfers.at(i).amount();
-      amount_min = std::min(amount_min, amount);
-      amount_max = std::max(amount_max, amount);
-      amount_sum += amount;
-    }
-    WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(false, "try_construct_tx failed with result: " << get_result_t_str(res) << " (" << res << ")" <<
-      ", selected_transfers stats:\n" <<
-      "  outs:       " << selected_transfers.size() << ENDL <<
-      "  amount min: " << print_money(amount_min) << ENDL <<
-      "  amount max: " << print_money(amount_max) << ENDL <<
-      "  amount avg: " << (selected_transfers.empty() ? std::string("n/a") : print_money(amount_sum / selected_transfers.size())));
+      return trial;
+    });
+    WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(found_valid_tx, "Unable to construct a sweep transaction within the size limit and with enough funds for the fee");
+    ftp = std::move(ftp_ok);
+    amount_swept = amount_swept_ok;
   }
 
   // populate ftp.selected_transfers from ftp.sources
