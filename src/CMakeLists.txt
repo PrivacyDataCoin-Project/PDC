@@ -104,6 +104,7 @@ INIT_SHARED_PCH()
 add_library(common ${COMMON})
 add_dependencies(common version ${PCH_LIB_NAME})
 ENABLE_SHARED_PCH(common COMMON)
+target_link_libraries(common PRIVATE OpenSSL::Crypto)
 
 if(NOT MSVC AND NOT APPLE AND NOT CLANG)  # TODO(unassigned): do we really need the clang equivalent?
    target_compile_options(common PRIVATE -fno-var-tracking-assignments)

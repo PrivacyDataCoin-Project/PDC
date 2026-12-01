@@ -10,7 +10,7 @@ The independent reviewer inspected source evidence for the specialist synthesis,
 |---|---|---|---|---|
 | IR-01 | Medium | Wallet RPC accepts unauthenticated requests when no JWT secret is configured; a non-loopback bind can expose transfer methods. | `src/wallet/wallet_rpc_server.cpp:204-217,308-333`; bind IP is configurable. | Addressed in this branch by rejecting non-loopback bind addresses; focused address test and repository unit-test suite passed. |
 | IR-02 | Medium | Wallet RPC uses plain HTTP, so remote exposure can disclose requests/responses and bearer tokens. JWT is not transport encryption. | `src/wallet/wallet_rpc_server.cpp:217`; `contrib/epee/include/net/http_server_impl_base.h:55-65`. | Addressed by the same loopback-only bind restriction. Remote access needs a local TLS-protected proxy. |
-| IR-03 | Medium | Wallet-file and optional seed-password protection use a single unsalted fast hash to derive the ChaCha8 key; the stream layer is unauthenticated. This allows inexpensive offline guesses against stolen encrypted data. | `src/crypto/chacha8.h:49-55`; `src/wallet/wallet2.cpp:3238-3244`; `src/currency_core/account.cpp:63-71,86-91`. | Open. A safe correction requires a new authenticated, versioned wallet/seed format and backward-compatible recovery; not implemented. |
+| IR-03 | Medium | Legacy wallet-file and optional seed-password protection use a single unsalted fast hash to derive the ChaCha8 key; the stream layer is unauthenticated. This allows inexpensive offline guesses against stolen encrypted data. | `src/crypto/chacha8.h:49-55`; legacy path in `src/wallet/wallet2.cpp`; `src/currency_core/account.cpp:63-71,86-91`. | Partially addressed after the original review by uncommitted wallet-file v4 save/load work; seed format remains legacy. A later source review found no concrete v4 vulnerability, but recovery testing and formal cryptographic audit remain outstanding. |
 
 ## Conclusions retained and refined
 
@@ -30,7 +30,7 @@ An independent review of `tests/pqc-wallet/` identified that a decryption except
 
 ## Review status
 
-The documentation appropriately treats privacy-preserving PQ migration as unresolved research, not a signature replacement. IR-01 and IR-02 are code-addressed by limiting the wallet RPC listener to loopback; the address-policy unit test and repository unit-test suite passed. IR-03 requires a separately reviewed format migration with backward recovery. No finding constitutes approval for mainnet activation.
+The documentation appropriately treats privacy-preserving PQ migration as unresolved research, not a signature replacement. IR-01 and IR-02 are code-addressed by limiting the wallet RPC listener to loopback; the address-policy unit test and repository unit-test suite passed. The wallet-file part of IR-03 is addressed in uncommitted v4 code; a later read-only source review is recorded below. Seed-password storage remains legacy. No finding constitutes approval for mainnet activation.
 
 ## Follow-on independent review of branch changes
 
@@ -41,15 +41,16 @@ cryptographic proof/audit.
 
 | ID | Severity | Finding | Source evidence | Confidence / disposition |
 |---|---|---|---|---|
-| IR-04 | Medium | Legacy wallet and optional seed-password files allow inexpensive offline password guessing and lack authenticated encryption. | `src/crypto/chacha8.h:49-61`; `src/wallet/wallet2.cpp:3238-3244,3355-3364`; `src/currency_core/account.cpp:63-71`. | 9/10. Confirmed; remains open. Experimental envelope is not wired into real wallet/seed storage. |
+| IR-04 | Medium | Legacy wallet files and optional seed-password files allow inexpensive offline password guessing and lack authenticated encryption. | `src/crypto/chacha8.h:49-61`; legacy reader in `src/wallet/wallet2.cpp`; `src/currency_core/account.cpp:63-71`. | 9/10 for legacy paths. The later v4 change is wired into save/load; see the subsequent source review below. Seed storage remains legacy. |
 | IR-05 | Medium | Wallet RPC accepts unauthenticated requests if JWT is unset; a configured non-loopback plain-HTTP listener can expose wallet methods. | `src/wallet/wallet_rpc_server.cpp:213-223,314-328`. | 10/10. The staged loopback-only bind guard addresses direct non-loopback exposure; a helper-level test passed. Local processes remain able to reach unauthenticated loopback RPC. |
 | IR-06 | Critical, conditional future risk | A sufficiently capable fault-tolerant quantum computer running Shor would threaten current curve-based key derivation, spend authorization, key images, CLSAG, stealth outputs and Zarcanum. | `src/crypto/crypto.cpp:176-188,242-303`; `src/crypto/clsag.cpp:28-54`; `src/crypto/zarcanum.cpp`. | 9/10 for the conditional cryptographic consequence; no present-day practical break is evidenced. Commitment-binding failure does not itself prove amount disclosure. |
 | IR-07 | Medium, test-only | The default performance-test entry point unconditionally runs a wallet workflow, opens `test_restored_2.zan`, selects an external RPC address and attempts to load an asset request. | `tests/performance_tests/main.cpp:36-94,127`. | 10/10 that the code path is active; impact is conditional on running the test executable and local files. It was not run. |
 
-The reviewer confirmed the ML-DSA and wallet-envelope tests are isolated from
-production wallet/transaction code. The wallet envelope authenticates its
-header and returns plaintext only after tag verification; this is useful unit
-coverage, not a cryptographic audit or production migration approval.
+The reviewer confirmed the ML-DSA and original wallet-envelope test projects
+are isolated from production transaction code. The initial review predated
+the wallet-file v4 implementation; see the later review addendum below. Its
+focused tests do not constitute a cryptographic audit or production migration
+approval.
 
 ## Independent review of ecosystem findings
 
@@ -90,3 +91,14 @@ as independently audited or production-deployed.
 |---|---|---|---|---|
 | IR-13 | Low | FFI accepts secrets through JSON/`std::string`, returns keys to the explicit in-process caller, then frees the output without explicit wipe. | `pdc_wallet_ffi.cpp:22-29,453,455-461,476-520,611-635,801-802`. | 9/10 for behavior. No unintended remote leak or standalone exploit established; defense-in-depth memory-remanence concern only. |
 | IR-14 | High, conditional | Standard bridge payout can be sent successfully while response/txid persistence fails; `paying` remains eligible and a later tick may issue a second payment. | `worker.ts:610-616,748-761,875-879,890-893`; `bitcoin-rpc.ts:56-66`; `bridge-security.ts:590-594`; `bridge.ts:245-255`. | 9/10. Confirmed conditional duplicate-payment path for standard RPC; TSS broadcast-error branch differs; no incident demonstrated. |
+
+## Independent review of current wallet-file v4 worktree changes
+
+A read-only review of the uncommitted wallet-file v4 key encryption, chunked
+AES-GCM body filter, wallet load/save integration, serialization/version
+checks, CMake linkage and focused tests found no concrete security
+vulnerability. The reviewer noted outstanding end-to-end wallet store/load
+and legacy recovery tests, cross-platform build/link validation, and no
+direct test for filter-copy reuse. That test was added and passed after the
+review; the reviewer did not rerun the updated suite. This was source review,
+not a formal cryptographic audit or approval for release.

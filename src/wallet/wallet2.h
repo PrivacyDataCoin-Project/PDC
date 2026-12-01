@@ -320,6 +320,10 @@ namespace tools
     {
       uint8_t             version;
       crypto::chacha8_iv  iv;
+      std::string         salt;
+      std::string         nonce;
+      std::string         body_nonce;
+      std::string         tag;
       std::string         account_data;
 
       static keys_file_data from_old(const keys_file_data_old& v)
@@ -330,10 +334,17 @@ namespace tools
         return result;
       }
 
-      DEFINE_SERIALIZATION_VERSION(1)
+      DEFINE_SERIALIZATION_VERSION(2)
       BEGIN_SERIALIZE_OBJECT()
         VERSION_ENTRY(version)
         FIELD(iv)
+        if (version >= 2)
+        {
+          FIELD(salt)
+          FIELD(nonce)
+          FIELD(body_nonce)
+          FIELD(tag)
+        }
         FIELD(account_data)
       END_SERIALIZE()
     };

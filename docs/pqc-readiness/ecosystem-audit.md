@@ -28,21 +28,20 @@ focused local checks and test limitations are recorded below.
 | ECO-12 | High, conditional | `pdc_trade_backend`: [`worker.ts:610-616,748-761,875-879,890-893`](https://github.com/PrivacyDataCoin-Project/pdc_trade_backend/blob/dev/src/bridge-live/worker.ts#L610-L616), [`bitcoin-rpc.ts:56-66`](https://github.com/PrivacyDataCoin-Project/pdc_trade_backend/blob/dev/src/bridge-live/bitcoin-rpc.ts#L56-L66), [`bridge-security.ts:590-594`](https://github.com/PrivacyDataCoin-Project/pdc_trade_backend/blob/dev/src/bridge-security.ts#L590-L594), [`bridge.ts:245-255`](https://github.com/PrivacyDataCoin-Project/pdc_trade_backend/blob/dev/src/bridge.ts#L245-L255) | In the standard RPC path, `sendToAddress` can succeed while its response or subsequent txid persistence fails. The row can remain `paying` and a later tick may issue another payment; `sendtoaddress` has no withdrawal idempotency key and constraints are on recorded txids, not one payout per withdrawal. | Independent review confirmed a conditional duplicate-payout path on standard RPC; 9/10. TSS broadcast-error branch follows a different status path; no incident was demonstrated. |
 
 These are source-identified risks, not evidence that an external service is
-currently exploitable. Local, uncommitted fixes for ECO-01 through ECO-07 and
-ECO-12 are described below. Until reviewed, committed and deployed in the
-respective repositories, the reported conditional exposure remains relevant.
-Mobile key-storage and seed-recovery call sites still require review.
+currently exploitable. Mitigations for ECO-01 through ECO-07 and ECO-12 were
+pushed to the respective repositories' `pqc` branches; they have not been
+merged or deployed. Until deployment, the reported conditional exposure
+remains relevant. Mobile key-storage and seed-recovery call sites still
+require review.
 
-## Local remediation status (uncommitted)
+## Remediation status (pushed, unmerged)
 
-Remediations were made in sibling worktrees under
-`pqc-fix-work/`; each worktree is on a local `pqc` branch based on the
-repository revision inspected above. Nothing was committed, pushed, merged or
-deployed. The original findings and evidence refer to the unmodified base
-revisions. Local changes are not represented by the upstream links in this
-report.
+Remediations were pushed to sibling repositories on their `pqc` branches.
+The original findings and evidence below refer to the unmodified base
+revisions. The branch changes are separate from the default-branch source
+links in this report and have not been merged or deployed.
 
-| Finding | Local change | Verification and residual limitation |
+| Finding | `pqc` branch change | Verification and residual limitation |
 |---|---|---|
 | ECO-01 | `pdcwallet_ios`: shared wallet-RPC URI policy permits loopback HTTP or remote HTTPS only; redirects are disabled in the Android, mobile and GUI RPC clients. The PDC/Zano adapter uses these guarded clients. | Focused Dart tests were added. Flutter/Dart test tools were unavailable; no suite ran. Deployment and other wallet integrations remain unverified. |
 | ECO-02 | `pdc_trade_backend`: TSS operator token is mandatory and must be at least 32 bytes; the sidecar only binds to a literal loopback IP, and remote access requires a TLS proxy. The caller rejects remote HTTP and redirects. | Go listener/token-policy tests and an SQL migration smoke check passed. Full Go/Vitest tests could not run because dependencies/Vitest were unavailable. |
@@ -53,16 +52,16 @@ report.
 | ECO-07 | `pdc-messenger`: PDC RPC URL must be HTTPS except loopback; URL credentials and redirects are rejected. | Focused tests were added; Vitest was unavailable. The service still relies on the RPC's signature result. |
 | ECO-12 | `pdc_trade_backend`: ambiguous payouts stay in `paying` and are excluded from automatic retry; exact-prefix legacy TSS broadcast failures are quarantined for manual reconciliation. | Regression tests were added and migration SQL smoke-tested; Vitest was unavailable. This is a safety-over-liveness mitigation, not withdrawal-level idempotency; stuck payouts require operator reconciliation. |
 
-These are uncommitted code changes, not completed production remediations.
-The fixes need review, repository-native test suites and deployment-owner
-validation before they can be considered closed.
+These are branch-level mitigations, not completed production remediations.
+The fixes need independent review, repository-native test suites and
+deployment-owner validation before they can be considered closed.
 
 ## Authentication and protocol observations
 
 - The trade backend creates per-address challenges and consumes them once, but
   still trusts the Wallet RPC `good` response to decide signature validity:
   [`auth.ts:61-86,104-139,158,165-209`](https://github.com/PrivacyDataCoin-Project/pdc_trade_backend/blob/dev/src/auth.ts#L61-L86).
-  The local uncommitted change requires HTTPS except for loopback and rejects
+  The pushed `pqc` change requires HTTPS except for loopback and rejects
   redirects, mitigating the on-path response-forgery condition when the
   configured endpoint and its TLS trust are sound. A non-production bypass is
   gated separately (`auth.ts:97-101,180-182`).
@@ -102,7 +101,7 @@ validation before they can be considered closed.
 - The original bridge worker had a `paying` retry path around an external
   payout broadcast; an ambiguous success followed by a crash before txid
   persistence could result in a second payment on the standard RPC path. The
-  local change excludes `paying` rows from automatic selection and quarantines
+  pushed `pqc` change excludes `paying` rows from automatic selection and quarantines
   known legacy ambiguous TSS rows. The independent reviewer confirmed the
   original conditional path; details and remaining manual-reconciliation
   requirement are recorded in ECO-12.
@@ -136,5 +135,5 @@ claim authentication remain classical and would need versioned replacement
 only as part of a complete protocol design. ML-DSA can be evaluated for
 ordinary service/feed authentication, but it does not replace PDC's
 linkability, stealth derivation, commitments, range proofs, or staking proofs.
-Only local ecosystem transport/authentication remediations were made; no PQ
-mechanism was activated.
+Ecosystem transport/authentication remediations were pushed to `pqc` branches;
+no PQ mechanism was activated.

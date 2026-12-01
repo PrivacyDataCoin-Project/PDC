@@ -22,6 +22,8 @@ using namespace epee;
 #include "string_coding.h"
 #define KEEP_WALLET_LOG_MACROS
 #include "wallet2.h"
+#include "common/wallet_aead_stream.h"
+#include "common/wallet_file_crypto.h"
 #include "sweep_selection.h"
 #include "currency_core/currency_format_utils.h"
 #include "currency_core/bc_offers_service_basic.h"
@@ -73,6 +75,19 @@ using namespace currency;
 ENABLE_CHANNEL_BY_DEFAULT("wallet")
 namespace tools
 {
+  namespace
+  {
+    struct wipe_string_on_exit
+    {
+      std::string& value;
+      ~wipe_string_on_exit()
+      {
+        if (!value.empty())
+          crypto::wipe(&value[0], value.size());
+      }
+    };
+  }
+
   wallet2::wallet2()
     : m_stop(false)
     , m_core_proxy(new default_http_core_proxy())
@@ -3232,15 +3247,24 @@ bool wallet2::store_keys(std::string& buff, const std::string& password, wallet2
     acc.make_account_watch_only();
 
   std::string account_data;
+  wipe_string_on_exit wipe_account_data{account_data};
   bool r = epee::serialization::store_t_to_binary(acc, account_data);
   WLT_CHECK_AND_ASSERT_MES(r, false, "failed to serialize wallet keys");
 
-  crypto::chacha8_key key;
-  crypto::generate_chacha8_key(password, key);
+  wallet_file_crypto::salt_type salt;
+  wallet_file_crypto::nonce_type nonce;
+  wallet_file_crypto::nonce_type body_nonce;
+  wallet_file_crypto::tag_type tag;
+  wallet_file_crypto::generate_salt(salt);
+  wallet_file_crypto::generate_nonce(nonce);
+  wallet_file_crypto::generate_nonce(body_nonce);
   std::string cipher;
-  cipher.resize(account_data.size());
+  wallet_file_crypto::encrypt_keys(password, salt, nonce, account_data, cipher, tag);
+  keys_file_data.salt.assign(reinterpret_cast<const char*>(salt.data()), salt.size());
+  keys_file_data.nonce.assign(reinterpret_cast<const char*>(nonce.data()), nonce.size());
+  keys_file_data.body_nonce.assign(reinterpret_cast<const char*>(body_nonce.data()), body_nonce.size());
+  keys_file_data.tag.assign(reinterpret_cast<const char*>(tag.data()), tag.size());
   keys_file_data.iv = crypto::rand<crypto::chacha8_iv>();
-  crypto::chacha8(account_data.data(), account_data.size(), key, keys_file_data.iv, &cipher[0]);
   keys_file_data.account_data = cipher;
 
   r = ::serialization::dump_binary(keys_file_data, buff);
@@ -3352,24 +3376,51 @@ void wallet2::load_keys(const std::string& buff, const std::string& password, ui
   }
   THROW_IF_TRUE_WALLET_EX(!r, error::wallet_internal_error, "internal error: failed to deserialize");
 
-  crypto::chacha8_key key;
-  crypto::generate_chacha8_key(password, key);
   std::string account_data;
-  account_data.resize(kf_data.account_data.size());
-  crypto::chacha8(kf_data.account_data.data(), kf_data.account_data.size(), key, kf_data.iv, &account_data[0]);
+  wipe_string_on_exit wipe_account_data{account_data};
+  if (kf_data.version >= 2)
+  {
+    if (kf_data.salt.size() != wallet_file_crypto::salt_type{}.size() ||
+        kf_data.nonce.size() != wallet_file_crypto::nonce_type{}.size() ||
+        kf_data.body_nonce.size() != wallet_file_crypto::nonce_type{}.size() ||
+        kf_data.tag.size() != wallet_file_crypto::tag_type{}.size())
+      THROW_IF_TRUE_WALLET_EX(true, error::wallet_internal_error, "invalid authenticated wallet key metadata");
 
-  const currency::account_keys& keys = m_account.get_keys();
-  r = epee::serialization::load_t_from_binary(m_account, account_data);
-  r = r && verify_keys(keys.view_secret_key, keys.account_address.view_public_key);
-  if (keys.spend_secret_key == currency::null_skey)
-    m_watch_only = true;
+    wallet_file_crypto::salt_type salt;
+    wallet_file_crypto::nonce_type nonce;
+    wallet_file_crypto::tag_type tag;
+    std::copy(kf_data.salt.begin(), kf_data.salt.end(), salt.begin());
+    std::copy(kf_data.nonce.begin(), kf_data.nonce.end(), nonce.begin());
+    std::copy(kf_data.tag.begin(), kf_data.tag.end(), tag.begin());
+    if (!wallet_file_crypto::decrypt_keys(password, salt, nonce, kf_data.account_data, tag, account_data))
+    {
+      WLT_LOG_L0("Wrong password or damaged authenticated key data for wallet " << string_encoding::convert_to_ansii(m_wallet_file));
+      tools::error::throw_wallet_ex<error::invalid_password>(std::string(__FILE__ ":" STRINGIZE(__LINE__)));
+    }
+  }
   else
+  {
+    crypto::chacha8_key key;
+    crypto::generate_chacha8_key(password, key);
+    account_data.resize(kf_data.account_data.size());
+    if (!account_data.empty())
+      crypto::chacha8(kf_data.account_data.data(), kf_data.account_data.size(), key, kf_data.iv, &account_data[0]);
+  }
+
+  currency::account_base loaded_account;
+  const currency::account_keys& keys = loaded_account.get_keys();
+  r = epee::serialization::load_t_from_binary(loaded_account, account_data);
+  r = r && verify_keys(keys.view_secret_key, keys.account_address.view_public_key);
+  const bool loaded_watch_only = keys.spend_secret_key == currency::null_skey;
+  if (!loaded_watch_only)
     r = r && verify_keys(keys.spend_secret_key, keys.account_address.spend_public_key);
   if (!r)
   {
     WLT_LOG_L0("Wrong password for wallet " << string_encoding::convert_to_ansii(m_wallet_file));
     tools::error::throw_wallet_ex<error::invalid_password>(std::string(__FILE__ ":" STRINGIZE(__LINE__)));
   }
+  m_account = std::move(loaded_account);
+  m_watch_only = loaded_watch_only;
   init_log_prefix();
 }
 //----------------------------------------------------------------------------------------------------
@@ -3448,6 +3499,8 @@ void wallet2::load_votes_config()
 void wallet2::load(const std::wstring& wallet_, const std::string& password)
 {
   clear();
+  m_account = currency::account_base();
+  m_watch_only = false;
   prepare_file_names(wallet_);
 
   m_password = password;
@@ -3477,6 +3530,14 @@ void wallet2::load(const std::wstring& wallet_, const std::string& password)
   data_file.read((char*)keys_buff.data(), wbh.m_cb_keys);
   wallet2::keys_file_data kf_data = AUTO_VAL_INIT(kf_data);
   load_keys(keys_buff, password, wbh.m_signature, kf_data);
+  if ((kf_data.version >= 2) != (wbh.m_ver == WALLET_FILE_BINARY_HEADER_VERSION_4))
+  {
+    m_account = currency::account_base();
+    m_password.clear();
+    tools::error::throw_wallet_ex<error::file_read_error>(
+      std::string(__FILE__ ":" STRINGIZE(__LINE__)),
+      epee::string_encoding::convert_to_ansii(m_wallet_file));
+  }
 
   bool need_to_resync = false;
   if (wbh.m_ver == WALLET_FILE_BINARY_HEADER_VERSION_INITAL)
@@ -3485,14 +3546,58 @@ void wallet2::load(const std::wstring& wallet_, const std::string& password)
     need_to_resync = !tools::portable_unserialize_obj_from_stream(*this, data_file);
     WLT_LOG_L1("Detected format: WALLET_FILE_BINARY_HEADER_VERSION_INITAL (need_to_resync=" << need_to_resync << ")");
   }
-  else if (wbh.m_ver == WALLET_FILE_BINARY_HEADER_VERSION_2)
+  else if (wbh.m_ver == WALLET_FILE_BINARY_HEADER_VERSION_2 ||
+           wbh.m_ver == WALLET_FILE_BINARY_HEADER_VERSION_3)
   {
     tools::encrypt_chacha_in_filter decrypt_filter(password, kf_data.iv);
     boost::iostreams::filtering_istream in;
     in.push(decrypt_filter);
     in.push(data_file);
     need_to_resync = !tools::portable_unserialize_obj_from_stream(*this, in);
-    WLT_LOG_L1("Detected format: WALLET_FILE_BINARY_HEADER_VERSION_2 (need_to_resync=" << need_to_resync << ")");
+    WLT_LOG_L1("Detected encrypted wallet body version " << wbh.m_ver << " (need_to_resync=" << need_to_resync << ")");
+  }
+  else if (wbh.m_ver == WALLET_FILE_BINARY_HEADER_VERSION_4 && kf_data.version >= 2)
+  {
+    wallet_file_crypto::salt_type salt;
+    wallet_file_crypto::nonce_type body_nonce;
+    std::copy(kf_data.salt.begin(), kf_data.salt.end(), salt.begin());
+    std::copy(kf_data.body_nonce.begin(), kf_data.body_nonce.end(), body_nonce.begin());
+    wallet_aead_in_filter decrypt_filter(password, salt, body_nonce);
+    boost::iostreams::filtering_istream in;
+    in.push(decrypt_filter);
+    in.push(data_file);
+    try
+    {
+      need_to_resync = !tools::portable_unserialize_obj_from_stream(*this, in);
+      if (need_to_resync)
+        throw std::runtime_error("authenticated wallet body serialization is invalid");
+      char trailing_byte;
+      if (in.get(trailing_byte))
+        throw std::runtime_error("trailing data after authenticated wallet body");
+      if (!in.eof())
+        throw std::runtime_error("failed to verify authenticated wallet body end marker");
+    }
+    catch (const std::exception& e)
+    {
+      reset_all();
+      m_account = currency::account_base();
+      m_password.clear();
+      m_watch_only = false;
+      WLT_LOG_ERROR("Authenticated wallet body verification failed for "
+                    << string_encoding::convert_to_ansii(m_wallet_file) << ": " << e.what());
+      tools::error::throw_wallet_ex<error::file_read_error>(
+        std::string(__FILE__ ":" STRINGIZE(__LINE__)),
+        string_encoding::convert_to_ansii(m_wallet_file));
+    }
+    catch (...)
+    {
+      reset_all();
+      m_account = currency::account_base();
+      m_password.clear();
+      m_watch_only = false;
+      throw;
+    }
+    WLT_LOG_L1("Detected authenticated wallet body version " << wbh.m_ver << " (need_to_resync=" << need_to_resync << ")");
   }
   else
   {
@@ -3555,7 +3660,7 @@ void wallet2::store(const std::wstring& path_to_save, const std::string& passwor
   wbh.m_signature = WALLET_FILE_SIGNATURE_V2;
   wbh.m_cb_keys = keys_buff.size();
   //@#@ change it to proper
-  wbh.m_ver = WALLET_FILE_BINARY_HEADER_VERSION_2;
+  wbh.m_ver = WALLET_FILE_BINARY_HEADER_VERSION_4;
   std::string header_buff((const char*)&wbh, sizeof(wbh));
 
   uint64_t ts = m_core_runtime_config.get_core_time();
@@ -3572,7 +3677,11 @@ void wallet2::store(const std::wstring& path_to_save, const std::string& passwor
   WLT_LOG_L0("Storing to temporary file " << tmp_file_path.string() << " ...");
   // Body and keys must use the same password. Callers such as
   // store_watch_only pass `password` on a wallet whose m_password was not set.
-  tools::encrypt_chacha_out_filter decrypt_filter(password, keys_file_data.iv);
+  wallet_file_crypto::salt_type body_salt;
+  wallet_file_crypto::nonce_type body_nonce;
+  std::copy(keys_file_data.salt.begin(), keys_file_data.salt.end(), body_salt.begin());
+  std::copy(keys_file_data.body_nonce.begin(), keys_file_data.body_nonce.end(), body_nonce.begin());
+  wallet_aead_out_filter decrypt_filter(password, body_salt, body_nonce);
   boost::iostreams::filtering_ostream out;
   out.push(decrypt_filter);
   out.push(data_file);
@@ -3585,6 +3694,8 @@ void wallet2::store(const std::wstring& path_to_save, const std::string& passwor
     WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(false, "IO error while storing wallet to " << tmp_file_path.string() << " (portble_serialize_obj_to_stream failed)");
   }
 
+  out.flush();
+  WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(!out.fail(), "IO error while finalizing authenticated wallet body at " << tmp_file_path.string());
   data_file.flush();
   data_file.close();
   boost::uintmax_t tmp_file_size = boost::filesystem::file_size(tmp_file_path);

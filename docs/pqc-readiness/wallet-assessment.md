@@ -16,12 +16,16 @@
   bytes, but does not make the legacy wallet file format stronger. It uses
   the legacy password transform and stream cipher
   (`src/currency_core/account.cpp:63-91`).
-- **Wallet-file encryption:** key/account data and wallet body are encrypted
-  using ChaCha8 with a random IV; the password key is a single unsalted
-  `cn_fast_hash`, with no authentication tag
-  (`src/wallet/wallet2.cpp:3228-3248,3340-3374,3448-3506,3536-3577`;
-  `src/crypto/chacha8.h:49-62`). This is primarily a conventional password
-  hardening and integrity risk, not a quantum-specific KDF break.
+- **Wallet-file encryption:** legacy versions use ChaCha8 with a random IV
+  and a single unsalted `cn_fast_hash`, without authentication
+  (`src/crypto/chacha8.h:49-62`). This branch now writes file version 1003:
+  separate scrypt-derived keys, AES-256-GCM account-key data, and
+  authenticated 64-KiB AES-GCM body records. Legacy files remain readable and
+  are not rewritten merely by loading. An independent read-only source review
+  found no concrete vulnerability, but this was not a formal cryptographic
+  audit and supported-platform validation remains outstanding.
+- **Seed password:** remains on the legacy password transform and
+  unauthenticated encryption; the wallet-file change does not migrate seeds.
 - **Wallet state and backups:** the keys file is not the whole wallet state.
   The wallet also maintains serialized state and a separate `.outkey2ki` file
   for pending key-image data (`src/wallet/wallet2.cpp:3288-3339`;
@@ -55,9 +59,10 @@ see [repository inventory](repository-inventory.md).
 
 ## Safe migration properties
 
-No production wallet or seed migration is implemented. The isolated
-`tests/pqc-wallet/` envelope is not wired into real load/save or recovery and
-must not be treated as a wallet-format fix.
+The wallet-file v4 format is wired into save/load, but there are no end-to-end
+store/load fixtures, crash-interruption tests, legacy restore drills, automatic
+conversion or independent cryptographic review. It is not a PQ key/address
+migration and does not change seed recovery.
 
 Any future local migration should:
 
@@ -73,5 +78,5 @@ Any future local migration should:
 5. Never move on-chain funds automatically. A PQ output migration is a
    separate transaction that the wallet owner reviews and signs.
 
-Test results for the isolated envelope and the absence of real wallet
-migration tests are recorded in [test-report.md](test-report.md).
+Focused encryption/stream tests and the remaining wallet-format validation
+gaps are recorded in [test-report.md](test-report.md).

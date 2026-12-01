@@ -12,10 +12,10 @@
 | Confidential amounts / range proofs | Not PQ | Curve-based commitments, Bulletproofs+ and Zarcanum proof relations. |
 | PoS | Not PQ | Zarcanum-based stake proof and authorization. |
 | PoW | Different risk class | RandomARQ/RandomX-style hash-based work is exposed to generic quantum search, not Shor's curve break. |
-| Wallet encryption | PQ not the primary concern | ChaCha8 with single fast password hashing, and no authenticated-encryption tag in the inspected stream layer; classical password hardening/integrity are more urgent. |
+| Wallet encryption | Partial conventional hardening | New wallet-file v4 saves use scrypt and AES-256-GCM for key data and chunked body; legacy files and seed-password encryption remain on weaker formats. Integration/recovery testing and independent review remain open. |
 | RPC / services / signatures | Partial / under review | Wallet JWT-HS256 is in-tree; this branch restricts wallet RPC to loopback. Organization services are separate repositories; private source access was confirmed and their full audit is tracked in the repository inventory. |
 | Crypto agility | Not evidenced | Existing transaction/address types and consensus verification are tightly coupled to current crypto encodings. |
-| Tests / benchmarks for PQ | Experimental tests only | This branch has isolated ML-DSA-65 and wallet-envelope unit suites; there are no PQ transaction tests or PDC transaction benchmarks. |
+| Tests / benchmarks for PQ | Experimental tests only | This branch has isolated ML-DSA-65 tests and focused wallet AEAD/stream tests; there are no PQ transaction tests or PDC transaction benchmarks. |
 
 ## Suitability by use
 

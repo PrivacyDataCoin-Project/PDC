@@ -52,31 +52,47 @@ Result: **3 unit cases passed**, covering round-trip, salt/nonce randomization, 
 
 The same three cases passed a Debug build with AddressSanitizer and UndefinedBehaviorSanitizer enabled (`build/pqc-wallet-asan`).
 
+## Production wallet-file format v4 worktree changes
+
+The current uncommitted `pqc` worktree adds scrypt/AES-256-GCM account-key encryption and a chunked authenticated AES-GCM wallet-body filter. Body records are capped at 64 KiB and authenticate sequence, record length, cumulative length, preceding tag, salt and base nonce; a tagged terminal record detects truncation, and trailing data is rejected. Legacy wallet files continue through their existing readers. Loading does not auto-rewrite them; a subsequent save writes version 1003. Seed-password storage is unchanged.
+
+Verification on this worktree:
+
+```sh
+cmake -S . -B build/pqc-final
+cmake --build build/pqc-final --parallel 1 --target unit_tests simplewallet
+build/pqc-final/tests/unit_tests --gtest_filter='wallet_file_crypto.*'
+ctest --test-dir build/pqc-final --output-on-failure --parallel 1 -R '^unit_tests$'
+```
+
+Both `unit_tests` and `simplewallet` targets built successfully. The focused wallet crypto/stream tests passed 5/5, including wrong passwords, modified key metadata/ciphertext, multi-record round-trip, tampering, truncation, trailing bytes and filter-copy reuse rejection. The full registered `unit_tests` CTest entry passed (26.11 seconds). Existing compiler warnings in unrelated wallet/core and test files remain.
+
+An independent read-only source review found no concrete vulnerability in this change, but this is not a formal cryptographic audit. A focused test now verifies that copying the filter into a second stream is rejected; it passed after the review. This is not yet a complete wallet migration validation: there is no end-to-end wallet store/load fixture, legacy file fixture restore, watch-only/multisig recovery drill, crash-interruption/backup-retention test, or cross-platform/OpenSSL matrix. The new production wallet-file implementation requires formal cryptographic review before release. It does not change transaction, seed, address, consensus, PoW or PoS cryptography and does not make PDC post-quantum secure.
+
 ## Other available suites
 
 `tests/CMakeLists.txt` defines CTest entries for `crypto`, `hash-fast`, `hash-tree`, `hash-target`, `unit_tests` and `coretests`. It also builds `functional_tests`, `performance_tests`, DB and network-load targets, but they are not all registered with CTest. Daemon tests are commented out. Functional tests and the current performance executable have additional runtime assumptions; see `tests/functional_tests/main.cpp` and `tests/performance_tests/main.cpp`.
 
-The pre-existing source tree has crypto/ring/CLSAG/range-proof functional coverage and core/unit tests for wallet, serialization, PoS, PoW and transaction validation; no pre-existing PQ-specific suite or fuzz target was identified. This branch adds isolated ML-DSA and wallet-envelope unit projects, but no PQ transaction suite or fuzz target. A future PQ transaction change must add vectors, malformed encoding tests, replay/domain-separation tests, negative authorization tests, consensus/serialization tests and wallet recovery tests.
+The pre-existing source tree has crypto/ring/CLSAG/range-proof functional coverage and core/unit tests for wallet, serialization, PoS, PoW and transaction validation; no pre-existing PQ-specific suite or fuzz target was identified. This branch adds isolated ML-DSA tests and wallet-envelope tests plus focused wallet-file v4 AEAD/stream tests, but no PQ transaction suite or fuzz target. A future PQ transaction change must add vectors, malformed encoding tests, replay/domain-separation tests, negative authorization tests, consensus/serialization tests and wallet recovery tests.
 
-## Local ecosystem remediations
+## Ecosystem remediations
 
-The following code changes are uncommitted in sibling worktrees on local
-branches named `pqc`; they are not part of this PDC checkout's branch and
-were not pushed or deployed. These results validate only the noted focused
-checks, not a full repository build or release.
+The following changes were pushed to the respective repositories' `pqc`
+branches. They are not merged or deployed. These results validate only the
+noted focused checks, not a full repository build or release.
 
 | Repository | Focused verification | Result and limitation |
 |---|---|---|
-| `pdc_trade_backend` | Standalone Go listener and 32-byte operator-token policy tests passed. The legacy TSS quarantine SQL was smoke-tested. Regression tests were added for exact-prefix quarantine, preservation of ordinary `tss_attested` rows, and payout non-retry. | Vitest and full Go package tests could not run because project dependencies were unavailable. The new Vitest regression suite is therefore unexecuted. |
+| `pdc_trade_backend` | Standalone Go listener and 32-byte operator-token policy tests passed. The legacy TSS quarantine SQL was smoke-tested. Regression tests cover exact-prefix quarantine, preservation of ordinary `tss_attested` rows, and payout non-retry. | Vitest and full Go package tests could not run because project dependencies were unavailable. The new Vitest regression suite is therefore unexecuted. |
 | `pdc-funding` | Four dependency-free configuration checks passed for secure defaults, explicit local HTTP, non-loopback rejection, and invalid values. | `pytest` is unavailable; the repository test suite was not run. |
-| `pdcwallet_ios` | Shared URL-policy tests were added for loopback HTTP, remote HTTPS and malformed/insecure hosts; transport policy checks were performed. | Flutter/Dart test tools are unavailable; no Flutter suite or build ran. |
-| `pdc-messenger` | Tests were added for URL policy and redirect rejection; a loopback redirect check was performed. | Vitest/dependencies are unavailable; the repository test suite was not run. |
-| `pdc_web3` | Constructor tests were added for remote HTTP rejection and Node redirect configuration. | Vitest/dependencies are unavailable; the repository test suite was not run. Browser-managed redirects were not tested. |
+| `pdcwallet_ios` | Shared URL-policy tests cover loopback HTTP, remote HTTPS and malformed/insecure hosts; transport policy checks were performed. | Flutter/Dart test tools are unavailable; no Flutter suite or build ran. |
+| `pdc-messenger` | Tests cover URL policy and redirect rejection; a loopback redirect check was performed. | Vitest/dependencies are unavailable; the repository test suite was not run. |
+| `pdc_web3` | Constructor tests cover remote HTTP rejection and Node redirect configuration. | Vitest/dependencies are unavailable; the repository test suite was not run. Browser-managed redirects were not tested. |
 | `pdc-tipbot` | Focused URL and redirect tests were added. | `pytest` is unavailable; the repository test suite was not run. |
 
 `git diff --check` passed on the local changes (the Flutter repository uses
 CRLF in existing files, so its whitespace check used
-`core.whitespace=cr-at-eol`). No production service was contacted. The fixes
+`core.whitespace=cr-at-eol`). No production service was contacted. The changes
 remain pending independent review, repository-native test execution, and
 deployment validation.
 
