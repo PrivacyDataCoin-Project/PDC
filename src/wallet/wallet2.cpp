@@ -8755,8 +8755,7 @@ void wallet2::sweep_below(size_t fake_outs_count, const currency::account_public
     if (max_fake_outs_count < fake_outs_for_selected_transfers[tr_idx])
       max_fake_outs_count = fake_outs_for_selected_transfers[tr_idx];
 
-  static const size_t estimated_bytes_per_input = 85;
-  const size_t estimated_max_inputs = static_cast<size_t>(CURRENCY_MAX_TRANSACTION_BLOB_SIZE / (estimated_bytes_per_input * (max_fake_outs_count + 1.5))); // estimated number of maximum tx inputs under the tx size limit
+  const size_t estimated_max_inputs = static_cast<size_t>(CURRENCY_MAX_TRANSACTION_BLOB_SIZE / (detail::sweep_estimated_bytes_per_input * (max_fake_outs_count + 1.5))); // estimated number of maximum tx inputs under the tx size limit
   WLT_THROW_IF_FALSE_WALLET_EX_MES(std::min(selected_transfers.size(), estimated_max_inputs) >= minimum_inputs, error::tx_too_big,
     "sweep_below requires at least " << minimum_inputs << " input(s), but only " << std::min(selected_transfers.size(), estimated_max_inputs) << " can be used");
 
@@ -8919,11 +8918,8 @@ void wallet2::sweep_below(size_t fake_outs_count, const currency::account_public
 
       // Watch-only wallets skip finalize_transaction (no spend key), so estimate size here
       // before accepting a trial and later reserving inputs for an unsigned blob.
-      static const size_t estimated_bytes_per_output = 128;
-      const size_t estimated_tx_bytes =
-        static_cast<size_t>(ftp.sources.size() * estimated_bytes_per_input * (max_fake_outs_count + 1.5))
-        + ftp.prepared_destinations.size() * estimated_bytes_per_output;
-      if (estimated_tx_bytes >= CURRENCY_MAX_TRANSACTION_BLOB_SIZE)
+      // Use a conservative bound: ZC outs serialize to >=137 B each, plus proofs/headers floor.
+      if (detail::estimate_sweep_tx_bytes(ftp.sources.size(), ftp.prepared_destinations.size(), max_fake_outs_count) >= CURRENCY_MAX_TRANSACTION_BLOB_SIZE)
         return rc_too_many_outputs;
 
       if (m_watch_only)

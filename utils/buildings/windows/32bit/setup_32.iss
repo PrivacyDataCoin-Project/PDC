@@ -2,7 +2,7 @@
 ; SEE THE DOCUMENTATION FOR DETAILS ON CREATING INNO SETUP SCRIPT FILES!
 
 #define MyAppName "PDC"
-#define MyAppVersion "3.3.3.18"
+#define MyAppVersion "3.3.3.19"
 #define MyAppPublisher "Pdc Team"
 #define MyAppURL "http://privacydatacoin.com"
 #define MyAppExeName "Pdc.exe"
