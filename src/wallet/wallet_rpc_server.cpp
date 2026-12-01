@@ -11,6 +11,7 @@
 using namespace epee;
 
 #include "wallet_rpc_server.h"
+#include "wallet_rpc_security.h"
 #include "common/command_line.h"
 #include "currency_core/currency_format_utils.h"
 #include "currency_core/account.h"
@@ -79,7 +80,7 @@ namespace tools
 {
   //-----------------------------------------------------------------------------------
   const command_line::arg_descriptor<std::string> wallet_rpc_server::arg_rpc_bind_port  ("rpc-bind-port", "Starts wallet as rpc server for wallet operations, sets bind port for server");
-  const command_line::arg_descriptor<std::string> wallet_rpc_server::arg_rpc_bind_ip  ("rpc-bind-ip", "Specify ip to bind rpc server", "127.0.0.1");
+  const command_line::arg_descriptor<std::string> wallet_rpc_server::arg_rpc_bind_ip  ("rpc-bind-ip", "Bind wallet RPC to a loopback address only", "127.0.0.1");
   const command_line::arg_descriptor<std::string> wallet_rpc_server::arg_miner_text_info  ( "miner-text-info", "Wallet password");
   const command_line::arg_descriptor<bool>        wallet_rpc_server::arg_deaf_mode  ( "deaf", "Put wallet into 'deaf' mode make it ignore any rpc commands(usable for safe PoS mining)");
   const command_line::arg_descriptor<std::string> wallet_rpc_server::arg_jwt_secret("jwt-secret", "Enables JWT auth over secret string provided");
@@ -209,6 +210,11 @@ namespace tools
     bool r = handle_command_line(vm);
     CHECK_AND_ASSERT_MES(r, false, "Failed to process command line in core_rpc_server");
 
+    if (!wallet_rpc_security::is_loopback_bind_ip(m_bind_ip))
+    {
+      LOG_ERROR("Wallet RPC only supports loopback bind addresses; use a local TLS-protected proxy for remote access");
+      return false;
+    }
 
     if(command_line::has_arg(vm, arg_jwt_secret))
     {
