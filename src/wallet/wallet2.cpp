@@ -8817,7 +8817,7 @@ void wallet2::sweep_below(size_t fake_outs_count, const currency::account_public
   auto get_result_t_str = [rc_ok, rc_too_few_outputs, rc_too_many_outputs](try_construct_result_t t) -> const char*
     { return t == rc_ok ? "rc_ok" : t == rc_too_few_outputs ? "rc_too_few_outputs" : t == rc_too_many_outputs ? "rc_too_many_outputs" : "unknown"; };
 
-  auto try_construct_tx = [this, &selected_transfers, &rpc_get_random_outs_resp, &fake_outs_for_selected_transfers, &fee, &destination_addr, outputs_min,
+  auto try_construct_tx = [this, &selected_transfers, &rpc_get_random_outs_resp, &fake_outs_for_selected_transfers, &fee, &destination_addr, outputs_min, max_fake_outs_count,
     rc_ok, rc_too_few_outputs, rc_too_many_outputs]
   (size_t st_index_upper_boundary, currency::finalize_tx_param& ftp, uint64_t& amount_swept) -> try_construct_result_t
     {
@@ -8894,12 +8894,37 @@ void wallet2::sweep_below(size_t fake_outs_count, const currency::account_public
       if (amount_swept <= fee)
         return rc_too_few_outputs;
 
+      // Need at least one atomic unit per requested output or destination splitting cannot succeed.
+      const uint64_t amount_to_send = amount_swept - fee;
+      if (amount_to_send < outputs_min)
+        return rc_too_few_outputs;
+
       // try to construct a transaction
 
       assets_selection_context needed_money_map;
       needed_money_map[currency::native_coin_asset_id] = {};
-      const std::vector<currency::tx_destination_entry> dsts({ tx_destination_entry(amount_swept - fee, destination_addr) });
-      prepare_tx_destinations(needed_money_map, get_current_split_strategy(), tools::tx_dust_policy(), outputs_min, dsts, ftp.flags, ftp.prepared_destinations);
+      const std::vector<currency::tx_destination_entry> dsts({ tx_destination_entry(amount_to_send, destination_addr) });
+      try
+      {
+        prepare_tx_destinations(needed_money_map, get_current_split_strategy(), tools::tx_dust_policy(), outputs_min, dsts, ftp.flags, ftp.prepared_destinations);
+      }
+      catch (const error::wallet_internal_error&)
+      {
+        // e.g. amount too small to split into outputs_min after HF4 — let subset search try another prefix
+        return rc_too_few_outputs;
+      }
+
+      if (ftp.prepared_destinations.size() > CURRENCY_TX_MAX_ALLOWED_OUTS)
+        return rc_too_many_outputs;
+
+      // Watch-only wallets skip finalize_transaction (no spend key), so estimate size here
+      // before accepting a trial and later reserving inputs for an unsigned blob.
+      static const size_t estimated_bytes_per_output = 128;
+      const size_t estimated_tx_bytes =
+        static_cast<size_t>(ftp.sources.size() * estimated_bytes_per_input * (max_fake_outs_count + 1.5))
+        + ftp.prepared_destinations.size() * estimated_bytes_per_output;
+      if (estimated_tx_bytes >= CURRENCY_MAX_TRANSACTION_BLOB_SIZE)
+        return rc_too_many_outputs;
 
       if (m_watch_only)
         return rc_ok;

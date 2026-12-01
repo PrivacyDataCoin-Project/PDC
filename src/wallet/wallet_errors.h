@@ -603,6 +603,21 @@ namespace tools
 
       const std::string get_message() const { return m_message; }
 
+      const std::string error_code() const noexcept override
+      {
+        return API_RETURN_CODE_TX_HAS_TOO_MANY_OUTPUTS;
+      }
+
+      std::string to_string() const
+      {
+        return API_RETURN_CODE_TX_HAS_TOO_MANY_OUTPUTS;
+      }
+
+      virtual const char* what() const noexcept
+      {
+        return API_RETURN_CODE_TX_HAS_TOO_MANY_OUTPUTS;
+      }
+
     private:
       std::string m_message;
     };
@@ -616,6 +631,21 @@ namespace tools
       }
 
       const std::string get_message() const { return m_message; }
+
+      const std::string error_code() const noexcept override
+      {
+        return API_RETURN_CODE_TX_HAS_TOO_MANY_INPUTS;
+      }
+
+      std::string to_string() const
+      {
+        return API_RETURN_CODE_TX_HAS_TOO_MANY_INPUTS;
+      }
+
+      virtual const char* what() const noexcept
+      {
+        return API_RETURN_CODE_TX_HAS_TOO_MANY_INPUTS;
+      }
 
     private:
       std::string m_message;
