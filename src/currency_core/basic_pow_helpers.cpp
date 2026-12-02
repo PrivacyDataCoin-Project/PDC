@@ -17,8 +17,8 @@ using namespace epee;
 #include "common/int-util.h"
 
 #include <cstring>
+#include <memory>
 #include <mutex>
-#include <vector>
 #include <randomx.h>
 
 namespace currency
@@ -27,17 +27,36 @@ namespace currency
   {
     std::mutex g_rx_mutex;
     randomx_flags g_rx_flags = RANDOMX_FLAG_DEFAULT;
-    randomx_cache* g_rx_cache = nullptr;
-    randomx_dataset* g_rx_dataset = nullptr;
+    std::shared_ptr<randomx_cache> g_rx_cache;
+    std::shared_ptr<randomx_dataset> g_rx_dataset;
     int g_rx_epoch = -1;
     bool g_rx_mining_mode = false;
     bool g_rx_self_checked = false;
-    std::vector<randomx_cache*> g_rx_old_caches;
-    std::vector<randomx_dataset*> g_rx_old_datasets;
-
-    thread_local randomx_vm* tls_rx_vm = nullptr;
+    // Declaration order makes thread exit destroy the VM before its memory.
+    thread_local std::shared_ptr<randomx_cache> tls_rx_cache;
+    thread_local std::shared_ptr<randomx_dataset> tls_rx_dataset;
+    thread_local std::unique_ptr<randomx_vm, decltype(&randomx_destroy_vm)>
+      tls_rx_vm{nullptr, randomx_destroy_vm};
     thread_local int tls_rx_epoch = -1;
     thread_local bool tls_rx_full = false;
+
+    // shared_ptr invokes the custom deleter even for nullptr; RandomX
+    // release_* assert non-null, so only attach a deleter on success.
+    void reset_rx_cache(std::shared_ptr<randomx_cache>& dest, randomx_flags flags)
+    {
+      if (auto* p = randomx_alloc_cache(flags))
+        dest.reset(p, randomx_release_cache);
+      else
+        dest.reset();
+    }
+
+    void reset_rx_dataset(std::shared_ptr<randomx_dataset>& dest, randomx_flags flags)
+    {
+      if (auto* p = randomx_alloc_dataset(flags))
+        dest.reset(p, randomx_release_dataset);
+      else
+        dest.reset();
+    }
 
     randomx_flags select_rx_flags()
     {
@@ -67,13 +86,11 @@ namespace currency
 
     void destroy_tls_vm()
     {
-      if (tls_rx_vm)
-      {
-        randomx_destroy_vm(tls_rx_vm);
-        tls_rx_vm = nullptr;
-        tls_rx_epoch = -1;
-        tls_rx_full = false;
-      }
+      tls_rx_vm.reset();
+      tls_rx_cache.reset();
+      tls_rx_dataset.reset();
+      tls_rx_epoch = -1;
+      tls_rx_full = false;
     }
 
     bool init_dataset_locked()
@@ -82,7 +99,7 @@ namespace currency
         return g_rx_dataset != nullptr;
 
       LOG_PRINT_YELLOW("RandomARQ: allocating full dataset for CPU mining (approx. 2 GiB)...", LOG_LEVEL_0);
-      g_rx_dataset = randomx_alloc_dataset(g_rx_flags);
+      reset_rx_dataset(g_rx_dataset, g_rx_flags);
       if (!g_rx_dataset)
       {
         LOG_PRINT_RED("RandomARQ: dataset allocation failed, staying on light mode", LOG_LEVEL_0);
@@ -90,7 +107,8 @@ namespace currency
       }
 
       const unsigned long item_count = randomx_dataset_item_count();
-      randomx_init_dataset(g_rx_dataset, g_rx_cache, 0, item_count);
+      randomx_init_dataset(
+        g_rx_dataset.get(), g_rx_cache.get(), 0, item_count);
       LOG_PRINT_GREEN("RandomARQ: full dataset ready", LOG_LEVEL_0);
       return true;
     }
@@ -104,24 +122,18 @@ namespace currency
         return;
       }
 
-      if (g_rx_cache)
-        g_rx_old_caches.push_back(g_rx_cache);
-      if (g_rx_dataset)
-      {
-        g_rx_old_datasets.push_back(g_rx_dataset);
-        g_rx_dataset = nullptr;
-      }
+      g_rx_dataset.reset();
 
       g_rx_flags = select_rx_flags();
-      g_rx_cache = randomx_alloc_cache(g_rx_flags);
+      reset_rx_cache(g_rx_cache, g_rx_flags);
       if (!g_rx_cache && (g_rx_flags & RANDOMX_FLAG_JIT))
       {
         LOG_PRINT_YELLOW("RandomARQ: JIT cache alloc failed, falling back to interpreter", LOG_LEVEL_0);
         g_rx_flags = static_cast<randomx_flags>(g_rx_flags & ~(RANDOMX_FLAG_JIT | RANDOMX_FLAG_SECURE));
-        g_rx_cache = randomx_alloc_cache(g_rx_flags);
+        reset_rx_cache(g_rx_cache, g_rx_flags);
       }
       CHECK_AND_ASSERT_THROW_MES(g_rx_cache, "RandomARQ: failed to allocate cache");
-      randomx_init_cache(g_rx_cache, &seed, sizeof(seed));
+      randomx_init_cache(g_rx_cache.get(), &seed, sizeof(seed));
       g_rx_epoch = epoch;
 
       if (g_rx_mining_mode)
@@ -133,33 +145,36 @@ namespace currency
       ensure_epoch_locked(epoch, seed);
       const bool want_full = g_rx_dataset != nullptr;
       if (tls_rx_vm && tls_rx_epoch == epoch && tls_rx_full == want_full)
-        return tls_rx_vm;
+        return tls_rx_vm.get();
 
       destroy_tls_vm();
       randomx_flags vm_flags = g_rx_flags;
       if (want_full)
         vm_flags = static_cast<randomx_flags>(vm_flags | RANDOMX_FLAG_FULL_MEM);
 
-      tls_rx_vm = randomx_create_vm(vm_flags, want_full ? nullptr : g_rx_cache, g_rx_dataset);
+      tls_rx_cache = want_full ? nullptr : g_rx_cache;
+      tls_rx_dataset = g_rx_dataset;
+      tls_rx_vm.reset(randomx_create_vm(
+        vm_flags, tls_rx_cache.get(), tls_rx_dataset.get()));
       if (!tls_rx_vm && (vm_flags & RANDOMX_FLAG_JIT))
       {
         LOG_PRINT_YELLOW("RandomARQ: JIT VM failed, recreating cache without JIT", LOG_LEVEL_0);
-        if (g_rx_cache)
-          g_rx_old_caches.push_back(g_rx_cache);
         g_rx_flags = static_cast<randomx_flags>(g_rx_flags & ~(RANDOMX_FLAG_JIT | RANDOMX_FLAG_SECURE));
-        g_rx_cache = randomx_alloc_cache(g_rx_flags);
+        reset_rx_cache(g_rx_cache, g_rx_flags);
         CHECK_AND_ASSERT_THROW_MES(g_rx_cache, "RandomARQ: failed to allocate interpreter cache");
-        randomx_init_cache(g_rx_cache, &seed, sizeof(seed));
+        randomx_init_cache(g_rx_cache.get(), &seed, sizeof(seed));
         vm_flags = g_rx_flags;
         if (want_full)
           vm_flags = static_cast<randomx_flags>(vm_flags | RANDOMX_FLAG_FULL_MEM);
-        tls_rx_vm = randomx_create_vm(vm_flags, want_full ? nullptr : g_rx_cache, g_rx_dataset);
+        tls_rx_cache = want_full ? nullptr : g_rx_cache;
+        tls_rx_vm.reset(randomx_create_vm(
+          vm_flags, tls_rx_cache.get(), tls_rx_dataset.get()));
       }
       CHECK_AND_ASSERT_THROW_MES(tls_rx_vm, "RandomARQ: failed to create VM");
       tls_rx_epoch = epoch;
       tls_rx_full = want_full;
-      self_check_vm_locked(tls_rx_vm);
-      return tls_rx_vm;
+      self_check_vm_locked(tls_rx_vm.get());
+      return tls_rx_vm.get();
     }
   }
 
@@ -194,8 +209,7 @@ namespace currency
     g_rx_mining_mode = enable_full_dataset;
     if (!enable_full_dataset && g_rx_dataset)
     {
-      g_rx_old_datasets.push_back(g_rx_dataset);
-      g_rx_dataset = nullptr;
+      g_rx_dataset.reset();
       destroy_tls_vm();
     }
   }
