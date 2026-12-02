@@ -2430,7 +2430,7 @@ bool wallet2::sweep_bare_unspent_outputs(const currency::account_public_address&
     assets_selection_context needed_money_map{ std::make_pair(native_coin_asset_id, selection_for_amount{group.total_amount + group.additional_tid_amount, group.total_amount + group.additional_tid_amount}) };
     try
     {
-      prepare_tx_destinations(needed_money_map, get_current_split_strategy(), tx_dust_policy{}, destinations, 0 /* tx_flags */, ftp.prepared_destinations);
+      prepare_tx_destinations(needed_money_map, get_current_split_strategy(), tx_dust_policy{}, CURRENCY_TX_MIN_ALLOWED_OUTS, destinations, 0 /* tx_flags */, ftp.prepared_destinations);
     }
     catch (...)
     {
@@ -6774,7 +6774,7 @@ bool wallet2::prepare_tx_sources(assets_selection_context& needed_money_map, siz
     select_transfers(needed_money_map, fake_outputs_count, dust_threshold, selected_indicies); // always returns true, TODO consider refactoring -- sowle
 
     THROW_IF_FALSE_WALLET_EX_MES(selected_indicies.size() < CURRENCY_TX_PRACTICAL_MAX_INPUTS, error::tx_too_big,
-      "Transaction inputs number[" << selected_indicies.size() << "] is too big, transaction soft inputs number limit: " << CURRENCY_TX_PRACTICAL_MAX_INPUTS << ". Send a smaller amount or consolidate your outputs first (sweep_below).");
+      "Transaction inputs number[" << selected_indicies.size() << "] is too big, transaction soft inputs number limit: " << CURRENCY_TX_PRACTICAL_MAX_INPUTS << ". Run sweep_below cycle (optionally with max_inputs=" << CURRENCY_TX_PRACTICAL_MAX_INPUTS << ").");
 
     return prepare_tx_sources(fake_outputs_count, sources, selected_indicies);
   }
@@ -8221,6 +8221,7 @@ bool wallet2::is_need_to_split_outputs()
 void wallet2::prepare_tx_destinations(const assets_selection_context& needed_money_map,
   detail::split_strategy_id_t destination_split_strategy_id,
   const tx_dust_policy& dust_policy,
+  size_t outs_number_min,
   const std::vector<currency::tx_destination_entry>& dsts,
   uint8_t tx_flags,
   std::vector<currency::tx_destination_entry>& final_destinations)
@@ -8262,21 +8263,21 @@ void wallet2::prepare_tx_destinations(const assets_selection_context& needed_mon
     {
       if (final_destinations.empty())
       {
-        // if there's no destinations -- make CURRENCY_TX_MIN_ALLOWED_OUTS empty destinations
-        for (size_t i = 0; i < CURRENCY_TX_MIN_ALLOWED_OUTS; ++i)
+        // if there's no destinations -- make outs_number_min empty destinations
+        for (size_t i = 0; i < outs_number_min; ++i)
           final_destinations.emplace_back(0, m_account.get_public_address());
       }
-      else if (final_destinations.size() < CURRENCY_TX_MIN_ALLOWED_OUTS)
+      else if (final_destinations.size() < outs_number_min)
       {
         // if there's not ehough destinations items (i.e. outputs), split the last one
         tx_destination_entry de = final_destinations.back();
         final_destinations.pop_back();
-        size_t items_to_be_added = CURRENCY_TX_MIN_ALLOWED_OUTS - final_destinations.size();
+        size_t items_to_be_added = outs_number_min - final_destinations.size();
         // TODO: consider allowing to set them somewhere
         size_t num_digits_to_keep = CURRENCY_TX_OUTS_RND_SPLIT_DIGITS_TO_KEEP;
         decompose_amount_randomly(de.amount, [&](uint64_t amount) { de.amount = amount; final_destinations.push_back(de); }, items_to_be_added, num_digits_to_keep);
-        WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(final_destinations.size() == CURRENCY_TX_MIN_ALLOWED_OUTS,
-          "can't get necessary number of outputs using decompose_amount_randomly(), got " << final_destinations.size() << " while mininum is " << CURRENCY_TX_MIN_ALLOWED_OUTS);
+        WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(final_destinations.size() == outs_number_min,
+          "can't get necessary number of outputs using decompose_amount_randomly(), got " << final_destinations.size() << " while minimum is " << outs_number_min);
       }
     }
   }
@@ -8399,7 +8400,7 @@ bool wallet2::prepare_transaction(construct_tx_param& ctp, currency::finalize_tx
   TIME_MEASURE_FINISH_MS(prepare_tx_sources_time);
 
   TIME_MEASURE_START_MS(prepare_tx_destinations_time);
-  prepare_tx_destinations(needed_money_map, static_cast<detail::split_strategy_id_t>(ctp.split_strategy_id), ctp.dust_policy, ctp.dsts, ctp.flags, ftp.prepared_destinations);
+  prepare_tx_destinations(needed_money_map, static_cast<detail::split_strategy_id_t>(ctp.split_strategy_id), ctp.dust_policy, CURRENCY_TX_MIN_ALLOWED_OUTS, ctp.dsts, ctp.flags, ftp.prepared_destinations);
   TIME_MEASURE_FINISH_MS(prepare_tx_destinations_time);
 
 
@@ -8448,7 +8449,8 @@ void wallet2::finalize_transaction(currency::finalize_tx_param& ftp, currency::f
   // broadcasting tx without secret key storing is forbidden to avoid lost key issues
   WLT_THROW_IF_FALSE_WALLET_INT_ERR_EX(!broadcast_tx || store_tx_secret_key, "finalize_tx is requested to broadcast a tx without storing the key");
 
-  THROW_IF_FALSE_WALLET_EX_MES(ftp.sources.size() <= CURRENCY_TX_MAX_ALLOWED_INPUTS, error::tx_too_big, "Too many inputs: " << ftp.sources.size() << ", maximum allowed is " << CURRENCY_TX_MAX_ALLOWED_INPUTS << ".");
+  THROW_IF_FALSE_WALLET_EX_MES(ftp.sources.size() <= CURRENCY_TX_MAX_ALLOWED_INPUTS, error::tx_has_too_many_inputs, "Too many inputs: " << ftp.sources.size() << ", maximum allowed is " << CURRENCY_TX_MAX_ALLOWED_INPUTS << ".");
+  THROW_IF_FALSE_WALLET_EX_MES(ftp.prepared_destinations.size() <= CURRENCY_TX_MAX_ALLOWED_OUTS, error::tx_has_too_many_outs, "Too many outputs: " << ftp.prepared_destinations.size() << ", maximum allowed is " << CURRENCY_TX_MAX_ALLOWED_OUTS << ".");
 
   bool r = currency::construct_tx(m_account.get_keys(),
     ftp, result);
@@ -8475,7 +8477,7 @@ void wallet2::finalize_transaction(currency::finalize_tx_param& ftp, currency::f
   //TIME_MEASURE_FINISH_MS(sign_ms_input_time);
 
   size_t tx_blob_size = tx_to_blob(result.tx).size();
-  THROW_IF_FALSE_WALLET_EX_MES(tx_blob_size < CURRENCY_MAX_TRANSACTION_BLOB_SIZE, error::tx_too_big, "Transaction size: " << tx_blob_size << " bytes, transaction size limit: " << CURRENCY_MAX_TRANSACTION_BLOB_SIZE << " bytes. Send a smaller amount or consolidate your outputs first (sweep_below).");
+  THROW_IF_FALSE_WALLET_EX_MES(tx_blob_size < CURRENCY_MAX_TRANSACTION_BLOB_SIZE, error::tx_too_big, "Transaction size: " << tx_blob_size << " bytes, transaction size limit: " << CURRENCY_MAX_TRANSACTION_BLOB_SIZE << " bytes. Run sweep_below cycle (optionally with max_inputs=" << CURRENCY_TX_PRACTICAL_MAX_INPUTS << ").");
 
   if (store_tx_secret_key)
     m_tx_keys.insert(std::make_pair(result.tx_id, result.one_time_key));
@@ -8688,7 +8690,7 @@ void wallet2::transfer(construct_tx_param& ctp,
 
 //----------------------------------------------------------------------------------------------------
 void wallet2::sweep_below(size_t fake_outs_count, const currency::account_public_address& destination_addr, uint64_t threshold_amount, const currency::payment_id_t& payment_id,
-  uint64_t fee, size_t& outs_total, uint64_t& amount_total, size_t& outs_swept, uint64_t& amount_swept, currency::transaction* p_result_tx /* = nullptr */, std::string* p_filename_or_unsigned_tx_blob_str /* = nullptr */)
+  uint64_t fee, uint64_t inputs_max, uint64_t outputs_min, size_t& outs_total, uint64_t& amount_total, size_t& outs_swept, uint64_t& amount_swept, currency::transaction* p_result_tx /* = nullptr */, std::string* p_filename_or_unsigned_tx_blob_str /* = nullptr */)
 {
   bool r = false;
   outs_total = 0;
@@ -8696,15 +8698,29 @@ void wallet2::sweep_below(size_t fake_outs_count, const currency::account_public
   outs_swept = 0;
   amount_swept = 0;
 
+  const size_t minimum_inputs = 1;
+  if (outputs_min < CURRENCY_TX_MIN_ALLOWED_OUTS)
+    outputs_min = CURRENCY_TX_MIN_ALLOWED_OUTS;
+  WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(outputs_min <= CURRENCY_TX_MAX_ALLOWED_OUTS, "Outputs minimum exceeds allowed maximum (" << CURRENCY_TX_MAX_ALLOWED_OUTS << ")");
+  WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(inputs_max == 0 || inputs_max >= minimum_inputs,
+    "max_inputs must be at least " << minimum_inputs << " when sweeping the native coin");
+
   std::vector<uint64_t> selected_transfers;
   std::unordered_map<size_t, size_t> fake_outs_for_selected_transfers; // tr index -> fake outs count
   selected_transfers.reserve(m_transfers.size());
   fake_outs_for_selected_transfers.reserve(m_transfers.size());
+  const bool auditable = is_auditable();
+  // Keep an explicit zero, but do not build a smaller non-zero ring than the
+  // daemon-side filter assumes (same rule as Zano), otherwise a forced-mix decoy
+  // may be invalid for the resulting ring size.
+  const size_t effective_fake_outs_count = auditable || fake_outs_count == 0
+    ? 0
+    : std::max(fake_outs_count, static_cast<size_t>(m_core_runtime_config.hf4_minimum_mixins));
   for (const auto& tr : m_transfers)
   {
     uint64_t i = tr.first;
     const transfer_details& td = tr.second;
-    size_t fake_outs_count_for_td = is_auditable() ? 0 : (td.is_zc() ? m_core_runtime_config.hf4_minimum_mixins : fake_outs_count);
+    size_t fake_outs_count_for_td = auditable ? 0 : (td.is_zc() ? m_core_runtime_config.hf4_minimum_mixins : effective_fake_outs_count);
     uint64_t amount = td.amount();
     if (amount < threshold_amount && td.is_native_coin() &&
       is_transfer_ready_to_go(td, fake_outs_count_for_td))
@@ -8726,6 +8742,12 @@ void wallet2::sweep_below(size_t fake_outs_count, const currency::account_public
   if (selected_transfers.size() > CURRENCY_TX_MAX_ALLOWED_INPUTS)
     selected_transfers.erase(selected_transfers.begin() + CURRENCY_TX_MAX_ALLOWED_INPUTS, selected_transfers.end());
 
+  size_t selected_prefix = selected_transfers.size();
+  if (inputs_max > 0 && selected_prefix > inputs_max)
+    selected_prefix = static_cast<size_t>(inputs_max);
+  if (selected_prefix < selected_transfers.size())
+    selected_transfers.erase(selected_transfers.begin() + selected_prefix, selected_transfers.end());
+
   prefetch_global_indicies_if_needed(selected_transfers);
 
   size_t max_fake_outs_count = 0;
@@ -8733,8 +8755,9 @@ void wallet2::sweep_below(size_t fake_outs_count, const currency::account_public
     if (max_fake_outs_count < fake_outs_for_selected_transfers[tr_idx])
       max_fake_outs_count = fake_outs_for_selected_transfers[tr_idx];
 
-  static const size_t estimated_bytes_per_input = 85;
-  const size_t estimated_max_inputs = static_cast<size_t>(CURRENCY_MAX_TRANSACTION_BLOB_SIZE / (estimated_bytes_per_input * (max_fake_outs_count + 1.5))); // estimated number of maximum tx inputs under the tx size limit
+  const size_t estimated_max_inputs = static_cast<size_t>(CURRENCY_MAX_TRANSACTION_BLOB_SIZE / (detail::sweep_estimated_bytes_per_input * (max_fake_outs_count + 1.5))); // estimated number of maximum tx inputs under the tx size limit
+  WLT_THROW_IF_FALSE_WALLET_EX_MES(std::min(selected_transfers.size(), estimated_max_inputs) >= minimum_inputs, error::tx_too_big,
+    "sweep_below requires at least " << minimum_inputs << " input(s), but only " << std::min(selected_transfers.size(), estimated_max_inputs) << " can be used");
 
   typedef COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUNTS::out_entry out_entry;
   typedef currency::tx_source_entry::output_entry tx_output_entry;
@@ -8793,7 +8816,7 @@ void wallet2::sweep_below(size_t fake_outs_count, const currency::account_public
   auto get_result_t_str = [rc_ok, rc_too_few_outputs, rc_too_many_outputs](try_construct_result_t t) -> const char*
     { return t == rc_ok ? "rc_ok" : t == rc_too_few_outputs ? "rc_too_few_outputs" : t == rc_too_many_outputs ? "rc_too_many_outputs" : "unknown"; };
 
-  auto try_construct_tx = [this, &selected_transfers, &rpc_get_random_outs_resp, &fake_outs_for_selected_transfers, &fee, &destination_addr,
+  auto try_construct_tx = [this, &selected_transfers, &rpc_get_random_outs_resp, &fake_outs_for_selected_transfers, &fee, &destination_addr, outputs_min, max_fake_outs_count,
     rc_ok, rc_too_few_outputs, rc_too_many_outputs]
   (size_t st_index_upper_boundary, currency::finalize_tx_param& ftp, uint64_t& amount_swept) -> try_construct_result_t
     {
@@ -8870,12 +8893,37 @@ void wallet2::sweep_below(size_t fake_outs_count, const currency::account_public
       if (amount_swept <= fee)
         return rc_too_few_outputs;
 
+      // Need at least one atomic unit per requested output or destination splitting cannot succeed.
+      const uint64_t amount_to_send = amount_swept - fee;
+      if (amount_to_send < outputs_min)
+        return rc_too_few_outputs;
+
       // try to construct a transaction
 
       assets_selection_context needed_money_map;
       needed_money_map[currency::native_coin_asset_id] = {};
-      const std::vector<currency::tx_destination_entry> dsts({ tx_destination_entry(amount_swept - fee, destination_addr) });
-      prepare_tx_destinations(needed_money_map, get_current_split_strategy(), tools::tx_dust_policy(), dsts, ftp.flags, ftp.prepared_destinations);
+      const std::vector<currency::tx_destination_entry> dsts({ tx_destination_entry(amount_to_send, destination_addr) });
+      try
+      {
+        prepare_tx_destinations(needed_money_map, get_current_split_strategy(), tools::tx_dust_policy(), outputs_min, dsts, ftp.flags, ftp.prepared_destinations);
+      }
+      catch (const error::wallet_internal_error&)
+      {
+        // e.g. amount too small to split into outputs_min after HF4 — let subset search try another prefix
+        return rc_too_few_outputs;
+      }
+
+      if (ftp.prepared_destinations.size() > CURRENCY_TX_MAX_ALLOWED_OUTS)
+        return rc_too_many_outputs;
+
+      // Watch-only wallets skip finalize_transaction (no spend key), so estimate size here
+      // before accepting a trial and later reserving inputs for an unsigned blob.
+      // Use a conservative bound: ZC outs serialize to >=137 B each, plus proofs/headers floor.
+      if (detail::estimate_sweep_tx_bytes(ftp.sources.size(), ftp.prepared_destinations.size(), max_fake_outs_count) >= CURRENCY_MAX_TRANSACTION_BLOB_SIZE)
+        return rc_too_many_outputs;
+
+      if (m_watch_only)
+        return rc_ok;
 
       currency::transaction tx = AUTO_VAL_INIT(tx);
       crypto::secret_key tx_key = AUTO_VAL_INIT(tx_key);
@@ -8884,6 +8932,14 @@ void wallet2::sweep_below(size_t fake_outs_count, const currency::account_public
         finalize_transaction(ftp, tx, tx_key, false, false);
       }
       catch (error::tx_too_big&)
+      {
+        return rc_too_many_outputs;
+      }
+      catch (error::tx_has_too_many_inputs&)
+      {
+        return rc_too_many_outputs;
+      }
+      catch (error::tx_has_too_many_outs&)
       {
         return rc_too_many_outputs;
       }
