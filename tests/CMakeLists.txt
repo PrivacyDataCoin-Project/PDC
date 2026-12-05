@@ -58,6 +58,15 @@ endforeach(hash)
 add_test(hash-target hash-target-tests)
 add_test(unit_tests unit_tests)
 add_test(coretests coretests)
+if(ENABLE_ZMQ)
+  add_executable(zmq_tests zmq_tests.cpp)
+  target_link_libraries(zmq_tests pdc_zmq gtest_main)
+  add_test(zmq_tests zmq_tests)
+  add_executable(zmq_rpc_tests zmq_rpc_tests.cpp ../src/zmq/zmq_daemon.cpp)
+  target_link_libraries(zmq_rpc_tests pdc_zmq rpc currency_core crypto common gtest_main libminiupnpc-static
+    zlibstatic randomx ethash ${CMAKE_THREAD_LIBS_INIT} ${Boost_LIBRARIES} OpenSSL::SSL OpenSSL::Crypto)
+  add_test(zmq_rpc_tests zmq_rpc_tests)
+endif()
 
 
 # set PCH for core_tests

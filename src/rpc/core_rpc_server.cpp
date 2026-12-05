@@ -18,6 +18,9 @@ using namespace epee;
 #include "crypto/hash.h"
 #include "core_rpc_server_error_codes.h"
 
+#include <set>
+#include <algorithm>
+#include <picojson/picojson.h>
 
 
 namespace currency
@@ -61,6 +64,56 @@ namespace currency
     bool r = handle_command_line(vm);
     CHECK_AND_ASSERT_MES(r, false, "Failed to process command line in core_rpc_server");
     return epee::http_server_impl_base<core_rpc_server, connection_context>::init(m_port, m_bind_ip);
+  }
+  //------------------------------------------------------------------------------------------------------------------------------
+  std::string core_rpc_server::handle_zmq_request(const std::string& request, bool restricted)
+  {
+    epee::serialization::portable_storage storage;
+    epee::json_rpc::error_response error = AUTO_VAL_INIT(error);
+    error.jsonrpc = "2.0";
+    error.id = epee::serialization::storage_entry(std::string());
+    auto fail = [&](int code, const char* message)
+    {
+      error.error.code = code;
+      error.error.message = message;
+      LOG_PRINT_L1("ZMQ RPC rejected request: " << message);
+      return epee::serialization::store_t_to_json(error);
+    };
+    picojson::value document;
+    std::string parse_error;
+    const auto end = picojson::parse(document, request.begin(), request.end(), &parse_error);
+    if (!parse_error.empty() || !std::all_of(end, request.end(), [](char c)
+        { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }))
+      return fail(-32700, "Parse error");
+    if (!document.is<picojson::object>())
+      return fail(-32600, "Invalid Request");
+    if (!storage.load_from_json(request))
+      return fail(-32600, "Unsupported request values");
+    storage.get_value("id", error.id, nullptr);
+    std::string method, version;
+    if (!storage.get_value("method", method, nullptr) ||
+        !storage.get_value("jsonrpc", version, nullptr) || version != "2.0")
+      return fail(-32600, "Invalid Request");
+    if (restricted)
+    {
+      static const std::set<std::string> allowed = {
+        "getblockcount", "getlastblockheader", "getblockheaderbyhash", "getblockheaderbyheight",
+        "getinfo", "get_pool_info", "get_all_pool_tx_list", "get_tx_details",
+        "get_pool_txs_brief_details", "get_current_core_tx_expiration_median"
+      };
+      if (!allowed.count(method))
+        return fail(-32601, "Method unavailable in restricted ZMQ RPC");
+    }
+
+    epee::net_utils::http::http_request_info query;
+    epee::net_utils::http::http_response_info response = AUTO_VAL_INIT(response);
+    connection_context context = AUTO_VAL_INIT(context);
+    query.m_URI = "/json_rpc";
+    query.m_body = request;
+    bool found = false;
+    if (!handle_http_request_map(query, response, context, found) || response.m_body.empty())
+      return fail(-32603, "Internal error");
+    return response.m_body;
   }
   //------------------------------------------------------------------------------------------------------------------------------
   bool core_rpc_server::check_core_ready_(const std::string& calling_method)

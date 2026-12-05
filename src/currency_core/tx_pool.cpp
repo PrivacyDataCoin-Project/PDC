@@ -290,14 +290,16 @@ namespace currency
     TIME_MEASURE_START_PD(begin_tx_time);
     m_db.begin_transaction();
     TIME_MEASURE_FINISH_PD(begin_tx_time);
+    const bool notify = m_txpool_notify && !kept_by_block && !m_db_transactions.get(id);
 
     TIME_MEASURE_START_PD(update_db_time);
+    bool committed = false;
     misc_utils::auto_scope_leave_caller seh = misc_utils::create_scope_leave_handler([&]()
     {
       TIME_MEASURE_START_PD(db_commit_time);
       m_db.commit_transaction();
+      committed = true;
       TIME_MEASURE_FINISH_PD(db_commit_time);
-
     });
     //CHECK_AND_ASSERT_MES_CUSTOM(!m_db_transactions.get(id), false, (tvc.m_added_to_pool = false, tvc.m_verification_failed = true), "internal error: failed to add transaction " << id << "     to the pool as it already exists");
     tx_details td = AUTO_VAL_INIT(td);
@@ -315,6 +317,9 @@ namespace currency
     on_tx_add(id, tx, kept_by_block);
 
     TIME_MEASURE_FINISH_PD(update_db_time);
+    seh.reset();
+    if (notify && committed)
+      m_txpool_notify(tx, id, blob_size, fee);
     return true;
   }
   //---------------------------------------------------------------------------------
