@@ -26,7 +26,8 @@ Note:\
 [*server version*] denotes steps required for building command-line tools (`pdcd`, `simplewallet`, `connectivity_tool`).\
 [*GUI version*] denotes steps required for building the `Pdc` executable.
 
-Optional daemon ZeroMQ RPC and event subscriptions are available with
+Optional daemon ZeroMQ RPC, event subscriptions, and full simplewallet
+synchronization over ZMQ are available with
 `-DENABLE_ZMQ=ON`; see [ZeroMQ interfaces](docs/ZMQ.md) for dependencies,
 configuration, payloads, and delivery guarantees.
 

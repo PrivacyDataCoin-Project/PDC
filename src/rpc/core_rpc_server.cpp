@@ -21,6 +21,7 @@ using namespace epee;
 #include <set>
 #include <algorithm>
 #include <picojson/picojson.h>
+#include "zmq_wallet_rpc.h"
 
 
 namespace currency
@@ -68,6 +69,83 @@ namespace currency
   //------------------------------------------------------------------------------------------------------------------------------
   std::string core_rpc_server::handle_zmq_request(const std::string& request, bool restricted)
   {
+    if (request.compare(0, zmq_wallet_rpc::prefix_size, zmq_wallet_rpc::prefix) == 0)
+    {
+      auto reply = [](uint32_t code, const std::string& body)
+      {
+        zmq_wallet_rpc::response value{code, body};
+        std::string encoded;
+        if (!epee::serialization::store_t_to_binary(value, encoded))
+          throw std::runtime_error("Cannot encode ZMQ wallet RPC response");
+        return std::string(zmq_wallet_rpc::prefix, zmq_wallet_rpc::prefix_size) + encoded;
+      };
+      auto reject = [&](uint32_t code, const char* message)
+      {
+        LOG_PRINT_L1("ZMQ wallet RPC rejected request: " << message);
+        return reply(code, message);
+      };
+      zmq_wallet_rpc::request operation;
+      if (request.size() > zmq_wallet_rpc::max_request_size ||
+          !epee::serialization::load_t_from_binary(operation, request.substr(zmq_wallet_rpc::prefix_size)))
+        return reject(400, "Invalid wallet RPC envelope");
+      if (operation.uri == "/json_rpc")
+      {
+        if (operation.body.compare(0, zmq_wallet_rpc::prefix_size, zmq_wallet_rpc::prefix) == 0)
+          return reject(400, "Nested binary wallet RPC envelopes are not allowed");
+        const auto body = handle_zmq_request(operation.body, restricted);
+        if (body.size() > zmq_wallet_rpc::max_response_size - 1024)
+          return reject(413, "Wallet RPC response exceeds 64 MiB");
+        return reply(200, body);
+      }
+      static const std::set<std::string> reads = {
+        "/getheight", "/gettransactions", "/getinfo", "/getblocks.bin", "/get_o_indexes.bin",
+        "/getrandom_outs1.bin", "/getrandom_outs3.bin", "/getrandom_outs4.bin",
+        "/get_tx_pool.bin", "/check_keyimages.bin", "/get_pos_details.bin"
+      };
+      static const std::set<std::string> writes = {
+        "/sendrawtransaction", "/force_relay", "/start_mining", "/stop_mining"
+      };
+      if (!reads.count(operation.uri) && (restricted || !writes.count(operation.uri)))
+        return reject(403, "Wallet RPC operation unavailable");
+
+      connection_context context = AUTO_VAL_INIT(context);
+      std::string body;
+      if (operation.uri == "/getblocks.bin")
+      {
+        COMMAND_RPC_GET_BLOCKS_FAST::request req = AUTO_VAL_INIT(req);
+        COMMAND_RPC_GET_BLOCKS_FAST::response res = AUTO_VAL_INIT(res);
+        if (!epee::serialization::load_t_from_binary(req, operation.body))
+          return reject(400, "Invalid block synchronization request");
+        if (!on_get_blocks(req, res, context))
+          return reject(500, "Block synchronization failed");
+        while (true)
+        {
+          if (!epee::serialization::store_t_to_binary(res, body))
+            return reject(500, "Cannot encode block synchronization response");
+          if (body.size() <= zmq_wallet_rpc::max_response_size - 1024)
+            break;
+          if (res.blocks.size() <= 1)
+            return reject(413, "A single block exceeds the 64 MiB wallet RPC limit");
+          res.blocks.resize((res.blocks.size() + 1) / 2);
+        }
+      }
+      else
+      {
+        epee::net_utils::http::http_request_info query;
+        epee::net_utils::http::http_response_info response = AUTO_VAL_INIT(response);
+        query.m_URI = operation.uri;
+        query.m_body = operation.body;
+        response.m_response_code = 200;
+        bool found = false;
+        if (!handle_http_request_map(query, response, context, found) || !found)
+          return reject(500, "Wallet RPC operation failed");
+        body = std::move(response.m_body);
+      }
+      if (body.size() > zmq_wallet_rpc::max_response_size - 1024)
+        return reject(413, "Wallet RPC response exceeds 64 MiB");
+      return reply(200, body);
+    }
+
     epee::serialization::portable_storage storage;
     epee::json_rpc::error_response error = AUTO_VAL_INIT(error);
     error.jsonrpc = "2.0";
@@ -99,7 +177,10 @@ namespace currency
       static const std::set<std::string> allowed = {
         "getblockcount", "getlastblockheader", "getblockheaderbyhash", "getblockheaderbyheight",
         "getinfo", "get_pool_info", "get_all_pool_tx_list", "get_tx_details",
-        "get_pool_txs_brief_details", "get_current_core_tx_expiration_median"
+        "get_pool_txs_brief_details", "get_current_core_tx_expiration_median",
+        "get_est_height_from_date", "get_alias_details", "get_alias_by_address", "get_alias_reward",
+        "get_all_alias_details", "get_aliases", "get_blocks_details", "get_asset_info",
+        "getrandom_outs1", "getrandom_outs3", "getrandom_outs4"
       };
       if (!allowed.count(method))
         return fail(-32601, "Method unavailable in restricted ZMQ RPC");

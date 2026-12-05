@@ -4,9 +4,12 @@
 #include "zmq/zmq_daemon.h"
 #include "zmq/zmq_server.h"
 #include "common/db_backend_selector.h"
+#include "rpc/zmq_wallet_rpc.h"
+#include "wallet/wallet2.h"
 
 #include <zmq.h>
 #include <picojson/picojson.h>
+#include <future>
 
 namespace
 {
@@ -49,6 +52,24 @@ namespace
     if (!epee::string_tools::parse_hexstr_to_binbuff(record.get("blob").get<std::string>(), blob))
       throw std::runtime_error("Invalid full event blob encoding");
     return blob;
+  }
+
+  std::string wallet_request(const std::string& uri, const std::string& body)
+  {
+    currency::zmq_wallet_rpc::request request{uri, body};
+    std::string encoded;
+    if (!epee::serialization::store_t_to_binary(request, encoded))
+      throw std::runtime_error("Cannot encode test wallet request");
+    return std::string(currency::zmq_wallet_rpc::prefix) + encoded;
+  }
+
+  currency::zmq_wallet_rpc::response wallet_response(const std::string& frame)
+  {
+    currency::zmq_wallet_rpc::response response;
+    if (frame.compare(0, currency::zmq_wallet_rpc::prefix_size, currency::zmq_wallet_rpc::prefix) ||
+        !epee::serialization::load_t_from_binary(response, frame.substr(currency::zmq_wallet_rpc::prefix_size)))
+      throw std::runtime_error("Invalid test wallet response");
+    return response;
   }
 
   class zmq_rpc : public ::testing::Test
@@ -212,6 +233,142 @@ TEST_F(zmq_rpc, existing_rpc_success_has_native_result_and_numeric_id)
   uint64_t count = 0;
   ASSERT_TRUE(response.get_value("count", count, result));
   EXPECT_EQ(core.get_current_blockchain_size(), count);
+}
+
+TEST_F(zmq_rpc, binary_wallet_envelope_rejects_malformed_and_restricted_operations)
+{
+  EXPECT_EQ(400u, wallet_response(rpc.handle_zmq_request("PDCWRPC1invalid", true)).code);
+  for (const auto& uri : {"/start_mining", "/sendrawtransaction", "/set_maintainers_info.bin", "/unknown"})
+    EXPECT_EQ(403u, wallet_response(rpc.handle_zmq_request(wallet_request(uri, "{}"), true)).code);
+  const auto nested = wallet_request("/json_rpc", wallet_request("/getheight", "{}"));
+  EXPECT_EQ(400u, wallet_response(rpc.handle_zmq_request(nested, false)).code);
+  const auto denied = wallet_response(rpc.handle_zmq_request(wallet_request("/json_rpc",
+    R"({"jsonrpc":"2.0","id":9,"method":"reset_transaction_pool","params":{}})"), true));
+  ASSERT_EQ(200u, denied.code);
+  picojson::value json;
+  ASSERT_TRUE(picojson::parse(json, denied.body).empty());
+  EXPECT_EQ(-32601, json.get("error").get("code").get<double>());
+  EXPECT_EQ(400u, wallet_response(rpc.handle_zmq_request(wallet_request("/getblocks.bin", "bad"), true)).code);
+}
+
+TEST_F(zmq_rpc, wallet_binary_blocks_and_pool_match_native_handlers_without_http)
+{
+  initialize_core();
+  ASSERT_TRUE(initialized);
+  currency::zmq_server server([&](const std::string& request) { return rpc.handle_zmq_request(request, true); },
+    [](const std::string& message) { ADD_FAILURE() << message; });
+  server.start("tcp://127.0.0.1:*", {});
+  tools::default_http_core_proxy proxy(tools::make_zmq_rpc_transport(server.rpc_endpoint()));
+  ASSERT_TRUE(proxy.set_connection_addr("http://127.0.0.1:1"));
+  proxy.set_connectivity(2000, 3);
+  ASSERT_TRUE(proxy.check_connection());
+  currency::COMMAND_RPC_GET_INFO::request info_req{};
+  currency::COMMAND_RPC_GET_INFO::response info_res{};
+  ASSERT_TRUE(proxy.call_COMMAND_RPC_GET_INFO(info_req, info_res));
+  EXPECT_EQ(API_RETURN_CODE_OK, info_res.status);
+  EXPECT_EQ(core.get_current_blockchain_size(), info_res.height);
+
+  currency::COMMAND_RPC_GET_BLOCKS_FAST::request req{};
+  req.block_ids.push_back(core.get_block_id_by_height(0));
+  req.m_return_compact = true;
+  currency::COMMAND_RPC_GET_BLOCKS_FAST::response actual{}, expected{};
+  currency::core_rpc_server::connection_context context{};
+  ASSERT_TRUE(rpc.on_get_blocks(req, expected, context));
+  ASSERT_TRUE(proxy.call_COMMAND_RPC_GET_BLOCKS_FAST(req, actual));
+  EXPECT_EQ(epee::serialization::store_t_to_binary(expected), epee::serialization::store_t_to_binary(actual));
+  currency::COMMAND_RPC_GET_TX_POOL::request pool_req{};
+  currency::COMMAND_RPC_GET_TX_POOL::response pool_actual{}, pool_expected{};
+  ASSERT_TRUE(rpc.on_get_tx_pool(pool_req, pool_expected, context));
+  ASSERT_TRUE(proxy.call_COMMAND_RPC_GET_TX_POOL(pool_req, pool_actual));
+  EXPECT_EQ(epee::serialization::store_t_to_binary(pool_expected), epee::serialization::store_t_to_binary(pool_actual));
+}
+
+TEST_F(zmq_rpc, new_wallet_initial_sync_and_pool_scan_use_zmq_with_http_unavailable)
+{
+  initialize_core();
+  ASSERT_TRUE(initialized);
+  std::atomic<unsigned> block_requests{0}, pool_requests{0};
+  currency::zmq_server server([&](const std::string& frame) {
+    currency::zmq_wallet_rpc::request request;
+    if (epee::serialization::load_t_from_binary(request, frame.substr(currency::zmq_wallet_rpc::prefix_size)))
+    {
+      if (request.uri == "/getblocks.bin")
+        ++block_requests;
+      if (request.uri == "/get_tx_pool.bin")
+        ++pool_requests;
+    }
+    return rpc.handle_zmq_request(frame, true);
+  }, [](const std::string& message) { ADD_FAILURE() << message; });
+  server.start("tcp://127.0.0.1:*", {});
+  tools::wallet2 wallet;
+  wallet.generate(epee::string_encoding::utf8_to_wstring((data_dir / "wallet").string()), "test-password", false);
+  wallet.reset_creation_time(0);
+  wallet.set_core_proxy(std::make_shared<tools::default_http_core_proxy>(
+    tools::make_zmq_rpc_transport(server.rpc_endpoint())));
+  wallet.init("http://127.0.0.1:1");
+  wallet.set_connectivity_options(2000);
+  wallet.refresh();
+  bool related_alias = false;
+  wallet.scan_tx_pool(related_alias);
+  EXPECT_GT(block_requests.load(), 0u);
+  EXPECT_GT(pool_requests.load(), 0u);
+  EXPECT_EQ(core.get_current_blockchain_size(), wallet.get_blockchain_current_size());
+}
+
+TEST_F(zmq_rpc, wallet_timeout_resets_req_socket_without_automatic_replay)
+{
+  initialize_core();
+  ASSERT_TRUE(initialized);
+  std::atomic<unsigned> requests{0};
+  currency::zmq_server server([&](const std::string& request) {
+    if (++requests == 1)
+      std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    return rpc.handle_zmq_request(request, true);
+  }, [](const std::string& message) { ADD_FAILURE() << message; });
+  server.start("tcp://127.0.0.1:*", {});
+  tools::default_http_core_proxy proxy(tools::make_zmq_rpc_transport(server.rpc_endpoint()));
+  proxy.set_connectivity(3000, 3);
+  ASSERT_TRUE(proxy.check_connection());
+  requests.store(0);
+  proxy.set_connectivity(100, 3);
+  currency::COMMAND_RPC_GET_INFO::request req{};
+  currency::COMMAND_RPC_GET_INFO::response res{};
+  EXPECT_FALSE(proxy.call_COMMAND_RPC_GET_INFO(req, res));
+  EXPECT_LE(requests.load(), 1u);
+  proxy.set_connectivity(3000, 3);
+  EXPECT_TRUE(proxy.call_COMMAND_RPC_GET_INFO(req, res));
+  EXPECT_EQ(API_RETURN_CODE_OK, res.status);
+  EXPECT_EQ(2u, requests.load());
+}
+
+TEST_F(zmq_rpc, wallet_stop_cancels_pending_zmq_request)
+{
+  initialize_core();
+  ASSERT_TRUE(initialized);
+  std::atomic<bool> received{false};
+  currency::zmq_server server([&](const std::string& request) {
+    received.store(true);
+    std::this_thread::sleep_for(std::chrono::milliseconds(800));
+    return rpc.handle_zmq_request(request, true);
+  }, [](const std::string& message) { ADD_FAILURE() << message; });
+  server.start("tcp://127.0.0.1:*", {});
+  tools::wallet2 wallet;
+  auto proxy = std::make_shared<tools::default_http_core_proxy>(
+    tools::make_zmq_rpc_transport(server.rpc_endpoint()));
+  proxy->set_connectivity(10000, 3);
+  wallet.set_core_proxy(proxy);
+  auto call = std::async(std::launch::async, [&] {
+    currency::COMMAND_RPC_GET_INFO::request req{};
+    currency::COMMAND_RPC_GET_INFO::response res{};
+    return proxy->call_COMMAND_RPC_GET_INFO(req, res);
+  });
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+  while (!received.load() && std::chrono::steady_clock::now() < deadline)
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  ASSERT_TRUE(received.load());
+  wallet.stop();
+  EXPECT_EQ(std::future_status::ready, call.wait_for(std::chrono::milliseconds(500)));
+  EXPECT_FALSE(call.get());
 }
 
 TEST_F(zmq_rpc, native_chain_pool_and_mining_notifications_over_pub)
