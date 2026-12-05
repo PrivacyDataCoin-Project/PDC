@@ -13,10 +13,10 @@ v4.3.5 (`622fc6dde99ee172ebaa9c8628d85a7a1995a21d`). Initialize it before enabli
 ```sh
 git submodule update --init contrib/zeromq
 cmake -S . -B build -DENABLE_ZMQ=ON # plus your normal PDC build options
-cmake --build build --target daemon
+cmake --build build --target daemon simplewallet
 ```
 
-`ENABLE_ZMQ` defaults to `OFF`; existing builds and wallet/mobile dependencies
+`ENABLE_ZMQ` defaults to `OFF`; disabled builds and mobile dependencies
 are unchanged. A ZMQ-enabled daemon does not require ZMQ support in simplewallet.
 CMake builds and links the vendored static library on all supported desktop
 platforms. No system libzmq, cppzmq, pkg-config, or libsodium installation is
@@ -53,6 +53,71 @@ External RPC requires explicit confirmation, even in restricted mode. PUB expose
 public blockchain and accepted mempool data. It does not publish private wallet
 data or transactions kept only for block processing.
 
+## Simplewallet synchronization over ZMQ
+
+With `ENABLE_ZMQ=ON`, simplewallet defaults to ZMQ for initial synchronization,
+subsequent block/transaction retrieval, and mempool scanning in both the
+interactive console and wallet-RPC mode. The existing wallet RPC codecs,
+block processing, and validation are reused; the data travels over ZMQ REQ/REP,
+not HTTP. There is **no automatic HTTP fallback**.
+
+The wallet also subscribes to
+`json-minimal-chain_main:` and `json-minimal-txpool_add:` at
+`tcp://<daemon-host>:19113`. This is a wallet connection default, not an
+automatically enabled daemon port: start the daemon with `--zmq-pub` as above.
+ZMQ request/reply must also be enabled on the daemon for synchronization.
+
+```sh
+build/src/simplewallet --wallet-file my.wallet \
+  --daemon-address tcp://127.0.0.1:19112 \
+  --daemon-zmq-pub tcp://127.0.0.1:19113
+```
+
+`--daemon-address tcp://host:port` selects the ZMQ request/reply endpoint.
+An existing HTTP-style daemon address can still supply the host; in ZMQ mode
+the default RPC endpoint is then `tcp://<host>:19112`, not the HTTP port.
+`--daemon-zmq-rpc tcp://host:port` overrides that RPC endpoint explicitly.
+`--daemon-zmq-pub` independently overrides the PUB endpoint. IPv6 endpoints use
+brackets, for example `tcp://[::1]:19112`. Only TCP ZMQ endpoints are supported.
+
+To explicitly use the previous HTTP data transport:
+
+```sh
+build/src/simplewallet --wallet-file my.wallet \
+  --daemon-transport http --daemon-address http://127.0.0.1:19211
+```
+
+Builds without ZMQ support retain HTTP as their default; explicitly requesting
+`--daemon-transport zmq` in such a build reports an error. PUB payloads are only
+refresh hints and never directly modify wallet state. Wallet transaction relay
+privacy/Tor settings are unchanged by selection of the synchronization transport.
+
+While connected, a block or mempool event schedules a refresh and mempool scan.
+Bursts are coalesced, with at most one automatic refresh every two seconds.
+A 60-second reconciliation refresh recovers missed events, including mempool
+removals and subscription setup races. Connecting or reconnecting also schedules
+a catch-up refresh. An idle notification connection does not poll the daemon
+every two seconds; only the local scheduler is checked every 200 milliseconds.
+
+An unavailable/disconnected publisher, `--no-daemon-zmq`, or a build without
+ZMQ support uses two-second refresh polling, with an explicit log message.
+Polling uses the selected data transport: losing PUB does **not** switch a
+ZMQ wallet to HTTP. If ZMQ RPC itself is unavailable, the wallet reports failure
+and retries; HTTP must be explicitly selected.
+Connection interruptions are retried automatically; failed wallet refreshes
+retry after two seconds even if the notification connection remains healthy.
+PoS mining retains its independent two-second iteration schedule.
+
+Console commands and background refreshes are serialized against the same
+wallet; refresh pauses while a command (including a password prompt) holds it.
+Manual `refresh` remains available. In console mode, `--no-refresh` now disables
+both startup and background refresh; it does not disable a manual refresh.
+Offline mode never starts a subscriber or automatic refresh worker. One-shot
+console commands do not start a background worker either.
+
+PUB connections are unencrypted and unauthenticated. Use only a trusted endpoint
+and network or an SSH tunnel, just as for other daemon interfaces.
+
 ## Request/reply RPC
 
 Connect a ZeroMQ `REQ` socket to the RPC endpoint. Send a **single frame** containing
@@ -63,8 +128,9 @@ a JSON-RPC 2.0 request and receive a single JSON response frame:
 ```
 
 Methods, parameter types, results, errors, and synchronization checks are those
-of PDC's existing HTTP `/json_rpc` interface. Legacy HTTP paths and binary HTTP
-RPCs are not exposed through this transport. JSON-RPC batches and no-response
+of PDC's existing HTTP `/json_rpc` interface. Legacy/binary wallet operations
+use the separate binary envelope below, not JSON-RPC method aliases.
+JSON-RPC batches and no-response
 notifications are not supported; every REQ receives a reply. Include `jsonrpc`,
 `id`, `method`, and `params` in requests. Unknown methods return `-32601`,
 malformed JSON returns `-32700`, and invalid requests return `-32600`.
@@ -76,9 +142,53 @@ Restricted mode allows only:
   `getblockheaderbyheight`
 * `getinfo`, `get_pool_info`, `get_all_pool_tx_list`, `get_tx_details`,
   `get_pool_txs_brief_details`, `get_current_core_tx_expiration_median`
+* Wallet synchronization reads: `get_est_height_from_date`, `get_alias_details`,
+  `get_alias_by_address`, `get_alias_reward`, `get_all_alias_details`,
+  `get_aliases`, `get_blocks_details`, `get_asset_info`, `getrandom_outs1`,
+  `getrandom_outs3`, `getrandom_outs4`
 
 These are PDC method names, not Monero's separate ZMQ RPC method catalog.
 Restricted mode applies only to ZMQ and does not change HTTP RPC policy.
+
+### Binary wallet RPC envelope
+
+The PDC wallet extension uses the same REQ/REP socket and single-frame framing.
+Both requests and replies start with the eight ASCII bytes `PDCWRPC1`, without
+a terminating NUL, followed by PDC/epee portable-storage binary serialization:
+
+* Request: `uri` (string), `body` (binary string).
+* Reply: `code` (uint32), `body` (binary string).
+
+The body retains the existing operation's exact binary or JSON encoding. Codes
+use HTTP-style values (`200`, `400`, `403`, `413`, `500`) for compatibility with
+the existing codecs; no HTTP connection or HTTP wire headers are involved.
+Nested binary envelopes are rejected.
+
+Read-only routes available in restricted mode:
+
+* `/getheight`, `/getinfo`, `/gettransactions`
+* `/getblocks.bin`, `/get_o_indexes.bin`, `/get_tx_pool.bin`
+* `/getrandom_outs1.bin`, `/getrandom_outs3.bin`, `/getrandom_outs4.bin`
+* `/check_keyimages.bin`, `/get_pos_details.bin`
+* `/json_rpc`, subject to the same restricted JSON-RPC method allowlist above
+
+Unrestricted mode additionally supports `/sendrawtransaction`, `/force_relay`,
+`/start_mining`, and `/stop_mining`; other legacy routes are not exposed.
+Restricted mode permits wallet synchronization but not transaction submission
+or staking/block submission. Remove the restricted flag only on a trusted,
+appropriately firewalled RPC endpoint when those write operations are needed.
+
+Requests are limited to 16 MiB and replies to 64 MiB. Block synchronization
+batches are shortened to fit; the next request resumes from the returned chain
+history, without changing block contents. An individual block or another
+operation's response that exceeds the limit returns `413` explicitly.
+
+One client worker owns the persistent REQ socket, including across interactive
+and automatic refresh calls. Timed-out or malformed replies cause socket
+replacement before another request. A failed operation is not automatically
+replayed by the transport, avoiding ambiguous duplicate write requests.
+Wallet shutdown cancels a pending ZMQ request rather than waiting for its full
+connection timeout.
 
 ## Event subscriptions
 
@@ -150,5 +260,13 @@ notifications without waiting for disconnected clients.
 ```sh
 cmake -S . -B build -DENABLE_ZMQ=ON -DBUILD_TESTS=ON
 cmake --build build --target zmq_tests zmq_rpc_tests
-ctest --test-dir build -R '^zmq(_rpc)?_tests$' --output-on-failure
+cmake --build build --target wallet_refresh_tests zmq_wallet_tests
+ctest --test-dir build -R '^(wallet_refresh|zmq|zmq_rpc|zmq_wallet)_tests$' --output-on-failure
 ```
+
+`wallet_refresh_tests` checks the polling-only implementation even in a
+ZMQ-enabled build; `zmq_wallet_tests` covers notifications, reconciliation,
+refresh retries, disconnect fallback, reconnect catch-up, and idle shutdown.
+`zmq_rpc_tests` also verifies binary wallet RPC, restricted-mode enforcement,
+timeout/socket recovery, and a generated wallet's initial synchronization and
+mempool scan with HTTP unavailable.

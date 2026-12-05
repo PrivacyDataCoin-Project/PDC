@@ -93,6 +93,7 @@ namespace tools
     static void init_options(boost::program_options::options_description& desc);
     bool init(const boost::program_options::variables_map& vm);
     bool run(bool do_mint, bool offline_mode, const currency::account_public_address& miner_address);
+    void set_daemon_zmq_endpoint(const std::string& endpoint) { m_daemon_zmq_endpoint = endpoint; }
 
     virtual bool handle_http_request(const epee::net_utils::http::http_request_info& query_info, epee::net_utils::http::http_response_info& response_info,
       connection_context& conn_context) override
@@ -266,6 +267,7 @@ namespace tools
     i_wallet_provider* m_pwallet_provider;
     std::string m_port;
     std::string m_bind_ip;
+    std::string m_daemon_zmq_endpoint;
     bool m_do_mint;
     bool m_deaf;
     uint64_t m_last_wallet_store_height;
