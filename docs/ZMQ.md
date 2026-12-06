@@ -118,6 +118,25 @@ console commands do not start a background worker either.
 PUB connections are unencrypted and unauthenticated. Use only a trusted endpoint
 and network or an SSH tunnel, just as for other daemon interfaces.
 
+## Logging
+
+In the daemon console, `set_log 2` enables a `ZMQ published` entry after each
+successful PUB send, containing only the topic and frame size in bytes.
+This confirms submission to the PUB socket, not delivery to any subscriber.
+
+In the simplewallet console, `set_log 2` logs received
+notification topics and frame sizes, plus automatic refresh start/completion,
+blocks fetched, and wallet height. Receipt confirms arrival at the wallet;
+refresh completion confirms that block refresh and mempool scanning finished.
+These messages do not log notification payloads or wallet secrets.
+
+Simplewallet writes these entries to its log file (`--log-file`). Run
+`enable_console_logger` to also show them in its console; it follows the current
+`set_log` level. For startup diagnostics or wallet-RPC mode, use `--log-level 2`.
+The daemon accepts `--log-level 2` as well. Levels 0 and 1 omit routine
+publication, receipt, and refresh diagnostics. Existing connection/disconnection,
+fallback notices, and errors retain their normal visibility.
+
 ## Request/reply RPC
 
 Connect a ZeroMQ `REQ` socket to the RPC endpoint. Send a **single frame** containing
@@ -177,6 +196,9 @@ Unrestricted mode additionally supports `/sendrawtransaction`, `/force_relay`,
 Restricted mode permits wallet synchronization but not transaction submission
 or staking/block submission. Remove the restricted flag only on a trusted,
 appropriately firewalled RPC endpoint when those write operations are needed.
+Blocked writes report code `403` with the `--restricted-zmq-rpc` flag and guidance
+to remove it on a trusted endpoint. Wallets surface this daemon rejection rather
+than reporting a lost connection.
 
 Requests are limited to 16 MiB and replies to 64 MiB. Block synchronization
 batches are shortened to fit; the next request resumes from the returned chain

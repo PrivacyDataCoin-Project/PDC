@@ -1,3 +1,4 @@
+#include "include_base_utils.h"
 #include "zmq_server.h"
 
 #include <cerrno>
@@ -200,6 +201,9 @@ namespace currency
             m_queue_bytes -= event.size();
           }
           check(zmq_send(pub.get(), event.data(), event.size(), ZMQ_DONTWAIT), "ZMQ PUB send");
+          LOG_PRINT_L2("ZMQ published topic=" <<
+            (event.find(':') < 64 ? event.substr(0, event.find(':')) : "<unknown>") <<
+            " bytes=" << event.size());
         }
       }
     }

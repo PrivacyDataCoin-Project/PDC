@@ -283,6 +283,32 @@ TEST_F(zmq_rpc, wallet_binary_blocks_and_pool_match_native_handlers_without_http
   EXPECT_EQ(epee::serialization::store_t_to_binary(pool_expected), epee::serialization::store_t_to_binary(pool_actual));
 }
 
+TEST_F(zmq_rpc, restricted_transaction_submission_reports_rejection_not_disconnection)
+{
+  currency::zmq_server server([&](const std::string& request) { return rpc.handle_zmq_request(request, true); },
+    [](const std::string& message) { ADD_FAILURE() << message; });
+  server.start("tcp://127.0.0.1:*", {});
+  tools::default_http_core_proxy proxy(tools::make_zmq_rpc_transport(server.rpc_endpoint()));
+  proxy.set_connectivity(2000, 3);
+  proxy.get_editable_proxy_diagnostic_info()->last_daemon_is_disconnected = true;
+  currency::COMMAND_RPC_SEND_RAW_TX::request req{};
+  currency::COMMAND_RPC_SEND_RAW_TX::response res{};
+  try
+  {
+    proxy.call_COMMAND_RPC_SEND_RAW_TX(req, res);
+    FAIL() << "Expected an explicit daemon rejection";
+  }
+  catch (const std::runtime_error& e)
+  {
+    const std::string message = e.what();
+    EXPECT_NE(std::string::npos, message.find("/sendrawtransaction"));
+    EXPECT_NE(std::string::npos, message.find("403"));
+    EXPECT_NE(std::string::npos, message.find("--restricted-zmq-rpc"));
+    EXPECT_NE(std::string::npos, message.find("remove this flag"));
+  }
+  EXPECT_FALSE(proxy.get_proxy_diagnostic_info()->last_daemon_is_disconnected.load());
+}
+
 TEST_F(zmq_rpc, new_wallet_initial_sync_and_pool_scan_use_zmq_with_http_unavailable)
 {
   initialize_core();

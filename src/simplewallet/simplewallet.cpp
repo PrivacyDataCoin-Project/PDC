@@ -422,7 +422,7 @@ simple_wallet::~simple_wallet()
 //----------------------------------------------------------------------------------------------------
 bool simple_wallet::enable_console_logger(const std::vector<std::string> &args)
 {
-  log_space::log_singletone::add_logger(LOGGER_CONSOLE, NULL, NULL, LOG_LEVEL_0);
+  log_space::log_singletone::add_logger(LOGGER_CONSOLE, NULL, NULL, LOG_LEVEL_4);
   LOG_PRINT_L0("Console logger enabled");
   return true;
 }
@@ -1889,6 +1889,7 @@ void simple_wallet::auto_refresh()
             m_refresh_cancel.store(false);
             if (m_auto_refresh_stop.load())
               break;
+            LOG_PRINT_L2("Automatic wallet refresh started; wallet height=" << m_wallet->get_blockchain_current_size());
             m_wallet->refresh(blocks_fetched, received_money, m_refresh_cancel);
             if (m_refresh_cancel.load() && !m_auto_refresh_stop.load())
             {
@@ -1899,6 +1900,8 @@ void simple_wallet::auto_refresh()
             {
               bool has_related_alias = false;
               m_wallet->scan_tx_pool(has_related_alias);
+              LOG_PRINT_L2("Automatic wallet refresh completed; blocks fetched=" << blocks_fetched <<
+                " wallet height=" << m_wallet->get_blockchain_current_size());
             }
           }
           catch (const std::exception& e)
