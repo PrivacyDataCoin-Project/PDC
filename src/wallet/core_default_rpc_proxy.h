@@ -81,8 +81,12 @@ namespace tools
         return false;
       if (code != 200)
       {
-        LOG_ERROR("Daemon RPC rejected " << uri << " with code " << code << ": " << response);
-        return false;
+        m_pdiganostic_info->last_success_interract_time = time(nullptr);
+        m_pdiganostic_info->last_daemon_is_disconnected = false;
+        const std::string message = "Daemon RPC rejected " + uri + " with code " +
+          std::to_string(code) + ": " + response;
+        LOG_ERROR(message);
+        throw std::runtime_error(message);
       }
       const bool decoded = binary ? epee::serialization::load_t_from_binary(res, response)
         : epee::serialization::load_t_from_json(res, response);

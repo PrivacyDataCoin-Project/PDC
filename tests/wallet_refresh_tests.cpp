@@ -1,3 +1,4 @@
+#include "include_base_utils.h"
 #include "gtest/gtest.h"
 #include "wallet/daemon_refresh.h"
 
@@ -7,7 +8,9 @@
 #include <vector>
 
 #ifdef ENABLE_ZMQ
+#include "zmq/zmq_server.h"
 #include <zmq.h>
+#include <mutex>
 #endif
 
 namespace
@@ -62,6 +65,51 @@ TEST(wallet_refresh, compiled_without_zmq_explicitly_reports_polling_fallback)
 #else
 namespace
 {
+  class captured_log final : public epee::log_space::ibase_log_stream
+  {
+  public:
+    bool out_buffer(const char* buffer, int size, int, int, const char*) override
+    {
+      std::lock_guard<std::mutex> lock(m_mutex);
+      m_text.append(buffer, size);
+      return true;
+    }
+
+    int get_type() override { return LOGGER_DUMP; }
+
+    std::string text()
+    {
+      std::lock_guard<std::mutex> lock(m_mutex);
+      return m_text;
+    }
+
+  private:
+    std::mutex m_mutex;
+    std::string m_text;
+  };
+
+  class log_capture
+  {
+  public:
+    log_capture() : m_previous_level(epee::log_space::get_set_log_detalisation_level()),
+      m_stream(new captured_log)
+    {
+      epee::log_space::log_singletone::add_logger(m_stream);
+    }
+
+    ~log_capture()
+    {
+      epee::log_space::log_singletone::remove_logger(LOGGER_DUMP);
+      epee::log_space::get_set_log_detalisation_level(true, m_previous_level);
+    }
+
+    std::string text() { return m_stream->text(); }
+
+  private:
+    int m_previous_level;
+    captured_log* m_stream;
+  };
+
   class publisher
   {
   public:
@@ -173,6 +221,37 @@ TEST(wallet_refresh, notifications_reconciliation_and_failed_refresh_retry)
   EXPECT_FALSE(client.refresh_needed(start + seconds(65) + milliseconds(500)));
   server.send("json-minimal-txpool_add:[]");
   ASSERT_TRUE(wait_for([&] { return client.refresh_needed(start + seconds(67)); }));
+}
+
+TEST(wallet_refresh, publication_and_receipt_logging_follow_level_without_payloads)
+{
+  log_capture logs;
+  epee::log_space::get_set_log_detalisation_level(true, LOG_LEVEL_1);
+  currency::zmq_server server({}, [](const std::string& message) { ADD_FAILURE() << message; });
+  server.start("", {"tcp://127.0.0.1:*"});
+  refresh client(server.pub_endpoints().front(), [](const std::string&) {});
+  ASSERT_TRUE(wait_for([&] { return client.notifications_connected(); }));
+  const auto start = refresh::clock::now();
+  ASSERT_TRUE(client.refresh_needed(start));
+  const std::string frame = "json-minimal-chain_main:{\"test_payload_marker\":\"not-for-logs\"}";
+  ASSERT_TRUE(wait_for([&] {
+    if (!server.publish(frame))
+      throw std::runtime_error("Cannot publish logging test notification");
+    return client.refresh_needed(start + seconds(2));
+  }));
+  EXPECT_TRUE(logs.text().empty());
+
+  epee::log_space::get_set_log_detalisation_level(true, LOG_LEVEL_2);
+  const auto metadata = "topic=json-minimal-chain_main bytes=" + std::to_string(frame.size());
+  ASSERT_TRUE(wait_for([&] {
+    if (!server.publish(frame))
+      throw std::runtime_error("Cannot publish logging test notification");
+    const auto text = logs.text();
+    return text.find("ZMQ published " + metadata) != std::string::npos &&
+      text.find("Daemon ZMQ received " + metadata) != std::string::npos;
+  }));
+  EXPECT_EQ(std::string::npos, logs.text().find("test_payload_marker"));
+  EXPECT_EQ(std::string::npos, logs.text().find("not-for-logs"));
 }
 
 TEST(wallet_refresh, disconnected_polling_and_reconnect_resynchronization)

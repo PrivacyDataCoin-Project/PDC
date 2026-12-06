@@ -1,3 +1,4 @@
+#include "include_base_utils.h"
 #include "daemon_refresh.h"
 
 #include <cstring>
@@ -201,7 +202,11 @@ namespace tools
             const size_t size = zmq_msg_size(&frame.value);
             for (const auto& topic : {chain_topic, pool_topic})
               if (size > topic.size() && std::memcmp(data, topic.data(), topic.size()) == 0)
+              {
+                LOG_PRINT_L2("Daemon ZMQ received topic=" << topic.substr(0, topic.size() - 1) <<
+                  " bytes=" << size);
                 m_changed.store(true);
+              }
           }
         }
       }

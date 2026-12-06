@@ -105,7 +105,9 @@ namespace currency
       static const std::set<std::string> writes = {
         "/sendrawtransaction", "/force_relay", "/start_mining", "/stop_mining"
       };
-      if (!reads.count(operation.uri) && (restricted || !writes.count(operation.uri)))
+      if (restricted && writes.count(operation.uri))
+        return reject(403, "Operation blocked by --restricted-zmq-rpc; remove this flag on a trusted daemon endpoint to allow transaction submission and mining");
+      if (!reads.count(operation.uri) && !writes.count(operation.uri))
         return reject(403, "Wallet RPC operation unavailable");
 
       connection_context context = AUTO_VAL_INIT(context);

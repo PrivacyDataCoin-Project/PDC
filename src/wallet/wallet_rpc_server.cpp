@@ -145,7 +145,7 @@ namespace tools
             size_t blocks_fetched = 0;
             bool received_money = false, ok = false;
             std::atomic<bool> stop(false);
-            LOG_PRINT_L2("wallet RPC idle: refreshing...");
+            LOG_PRINT_L2("wallet RPC idle: refresh started; wallet height=" << w.get_wallet()->get_blockchain_current_size());
             w.get_wallet()->refresh(blocks_fetched, received_money, ok, stop);
             if (!ok || stop)
             {
@@ -157,6 +157,8 @@ namespace tools
             bool has_related_alias_in_unconfirmed = false;
             LOG_PRINT_L2("wallet RPC idle: scanning tx pool...");
             w.get_wallet()->scan_tx_pool(has_related_alias_in_unconfirmed);
+            LOG_PRINT_L2("wallet RPC idle: refresh completed; blocks fetched=" << blocks_fetched <<
+              " wallet height=" << w.get_wallet()->get_blockchain_current_size());
           }
 
           if (do_mint)
