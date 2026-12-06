@@ -23,24 +23,24 @@ namespace tools
 #ifndef TESTNET
   // static constexpr pre_download_entry c_pre_download_mdbx = { "http://95.217.42.247/pre-download/zano_mdbx_95_2892700.pak", "68e819cd119e4af1b81f1852e42978d662f1e6355124352f3e835db32b5a8230", 6414724487, 10468823040 };
   // static constexpr pre_download_entry c_pre_download_lmdb = { "http://95.217.42.247/pre-download/zano_lmdb_95_2892700.pak", "605eb4eb0903aa7b3a2a046514ef349d45c7de31d2702fd9dc104ca65705d6eb", 7860127140, 10204872704 };
-  // MDBX snapshot exported from a fully synced local mdbx node at height 57698.
+  // MDBX snapshot exported on the pools seed node (vmi3493786) at height 99213.
   // Same packing rules as LMDB entry: zlib wrapper (78 da), `hash` is
   // cn_fast_hash of the UNPACKED mdbx.dat (see c_pre_download_lmdb comment).
-  static constexpr pre_download_entry c_pre_download_mdbx = { "https://api.privacydatacoin.com/pre-download/pdc_mdbx_57698.pak", "d05bdb84f6eb8969b4fe8aba565fe970ecb3fd3079cba416a656990ade269599", 370273355, 536838144 };
-  // LMDB snapshot exported on the pools seed node (vmi3493786) at height 57624.
+  static constexpr pre_download_entry c_pre_download_mdbx = { "https://api.privacydatacoin.com/pre-download/pdc_mdbx_99213.pak", "89cf10b0c94feea2735594d560906c5f18795fc40dd932cc670189f4653629f0", 659452769, 1073725440 };
+  // LMDB snapshot exported on the pools seed node (vmi3493786) at height 99213.
   // IMPORTANT: zlib format (78 da header), NOT gzip (1f 8b) - the client decodes
   // with inflateInit() i.e. zlib wrapper. Packed with zlib level 9 streaming.
   // `hash` is NOT the sha256 of the .pak file: process_predownload hashes the
   // UNPACKED stream with crypto::stream_cn_hash (cn_fast_hash over 1 MiB blocks),
   // so the entry below is cn_fast_hash(data.mdb), computed with the repo's own libcrypto.
-  static constexpr pre_download_entry c_pre_download_lmdb = { "https://api.privacydatacoin.com/pre-download/pdc_lmdb_57624.pak", "9d81f91d5ab9953ec2aba4262d76a560242a6f081dc5f20aa60117c0c8e2f3af", 426561554, 502165504 };
+  static constexpr pre_download_entry c_pre_download_lmdb = { "https://api.privacydatacoin.com/pre-download/pdc_lmdb_99213.pak", "3c06015a64048f9a14c62ac943aff9d312e6f08220c03e158dc53d370493f511", 762022817, 903778304 };
 #else
   static constexpr pre_download_entry c_pre_download_mdbx = { "", "", 0, 0 };
   static constexpr pre_download_entry c_pre_download_lmdb = { "", "", 0, 0 };
 #endif
 
-  // PDC snapshots are small (~248 MiB LMDB / ~256 MiB MDBX); 512 MiB effectively
-  // disabled auto-predownload when a partial local DB already existed.
+  // Snapshots at height 99213 are about 862 MiB LMDB and 1.0 GiB MDBX.
+  // A smaller gap than this skips pre-download when a local DB is already close.
   static constexpr uint64_t pre_download_min_size_difference = 150 * 1024 * 1024; // 150 MiB
 
   template<class callback_t>
