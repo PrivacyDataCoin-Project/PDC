@@ -1,0 +1,68 @@
+// Copyright (c) 2026 Zano Project
+// Copyright (c) 2026 PrivacyDataCoin Project
+// Distributed under the MIT/X11 software license, see the accompanying
+// file COPYING or http://www.opensource.org/licenses/mit-license.php.
+//
+#pragma once
+#include <cstddef>
+#include <cstdint>
+#include "hash.h"
+
+namespace crypto
+{
+
+  //
+  // SLH-DSA-SHAKE-128s with OpenSSL 3.5+ as the back-end.
+  // Ported from Zano `pq_exp` (experimental; not consensus / wire format).
+  //
+
+  struct slh_dsa_seed
+  {
+    uint8_t data[48];
+  };
+
+  struct slh_dsa_secret_key
+  {
+    uint8_t data[64];
+  };
+
+  struct slh_dsa_public_key
+  {
+    uint8_t data[32];
+  };
+
+  struct slh_dsa_signature
+  {
+    uint8_t data[7856];
+  };
+
+  // Domain separation used by the high-level hash helpers below (includes the
+  // trailing NUL in the OpenSSL context-string length, matching Zano).
+  static constexpr const char SLH_DSA_DOMAIN_HASH_HELPER[] = "PDC_HDS_PQ_SLH_DSA_SHAKE_128S_";
+
+  bool generate_slh_dsa_keypair(slh_dsa_secret_key& sk, slh_dsa_public_key& pk) noexcept;
+  bool generate_slh_dsa_keypair_from_seed(const slh_dsa_seed& seed, slh_dsa_secret_key& sk, slh_dsa_public_key& pk) noexcept;
+
+  // High-level helpers: sign/verify a crypto::hash under SLH_DSA_DOMAIN_HASH_HELPER.
+  bool generate_slh_dsa_signature(const hash& m, const slh_dsa_secret_key& sk, slh_dsa_signature& sig) noexcept;
+  bool verify_slh_dsa_signature(const hash& m, const slh_dsa_public_key& pk, const slh_dsa_signature& sig) noexcept;
+
+  // Low-level Pure SLH-DSA API for NIST ACVP sigGen/sigVer vectors and custom
+  // domain separation. `context_len` must be <= 255. When `opt_rand_16` is
+  // non-null it is passed as OpenSSL "test-entropy" (16 bytes for this
+  // parameter set) and `deterministic` is ignored. When `opt_rand_16` is null
+  // and `deterministic` is true, signing uses the private-key seed instead of
+  // fresh randomness.
+  bool generate_slh_dsa_signature_ex(const void* msg, size_t msg_len,
+                                     const void* context, size_t context_len,
+                                     const slh_dsa_secret_key& sk,
+                                     slh_dsa_signature& sig,
+                                     const uint8_t* opt_rand_16 = nullptr,
+                                     bool deterministic = false) noexcept;
+
+  bool verify_slh_dsa_signature_ex(const void* msg, size_t msg_len,
+                                   const void* context, size_t context_len,
+                                   const slh_dsa_public_key& pk,
+                                   const slh_dsa_signature& sig) noexcept;
+
+}

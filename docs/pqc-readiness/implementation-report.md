@@ -6,6 +6,7 @@ The branch includes:
 
 - A loopback-only wallet RPC bind guard. This closes the unauthenticated remote-access path and prevents plaintext wallet RPC from listening on non-loopback interfaces. Remote use requires a local TLS-protected proxy.
 - An isolated, opt-in ML-DSA-65 unit-test prototype under `tests/pqc/`. It delegates all cryptographic operations to the OpenSSL 3.5 provider implementing FIPS 204; it does not add custom PQ math or enter production targets.
+- An experimental SLH-DSA-SHAKE-128s wrapper in `src/crypto/pq.{h,cpp}`, ported from Zano `pq_exp` and extended with a low-level Pure SLH-DSA API (`*_ex`) for arbitrary messages, context strings, deterministic signing and NIST ACVP `test-entropy`. High-level helpers sign a `crypto::hash` under a PDC domain string. Coverage includes functional `crypto.slh_dsa_basics` plus a standalone ACVP sigGen/sigVer fixture under `tests/pqc/`. This is not wired into wallets, transactions or consensus.
 - A production wallet-file format v4 implementation on this research branch. It derives separate 256-bit keys from a random 16-byte salt using OpenSSL scrypt (N=32768, r=8, p=1), protects serialized account keys with AES-256-GCM, and encrypts the wallet body in authenticated 64-KiB AES-GCM records with sequence, length, previous-tag and end-of-file authentication. Existing legacy formats remain readable; a subsequent save writes v4. This is a conventional wallet-at-rest improvement, not a PQ migration.
 - A focused wallet RPC address-validation unit test.
 

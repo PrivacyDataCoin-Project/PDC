@@ -20,7 +20,7 @@ The initial `make test` was attempted before any repository changes and failed b
 
 At that point `git submodule status` showed uninitialized (`-`) entries and no baseline test binary was built or executed. This was an environment/setup block, not a passing or failing baseline test result; later build and execution results are recorded below.
 
-## Experimental ML-DSA test
+## Experimental ML-DSA / SLH-DSA tests
 
 The isolated test project is `tests/pqc/` and is deliberately not part of the production build. With OpenSSL 3.5 or newer, run:
 
@@ -30,7 +30,9 @@ cmake --build build/pqc-mldsa --parallel
 ctest --test-dir build/pqc-mldsa --output-on-failure
 ```
 
-The tests exercise ML-DSA-65 key generation, signing, public-key export/import, valid verification and rejection of modified messages, signatures and keys. A separate deterministic key-generation test checks the SHA-256 digest of the complete public key against NIST ACVP key-generation test case 26, as distributed in [OpenSSL 3.5.8 test vectors](https://github.com/openssl/openssl/blob/openssl-3.5.8/test/recipes/30-test_evp_data/evppkey_ml_dsa_keygen.txt). This does not independently prove the algorithm.
+The ML-DSA-65 tests exercise key generation, signing, public-key export/import, valid verification and rejection of modified messages, signatures and keys. A separate deterministic key-generation test checks the SHA-256 digest of the complete public key against NIST ACVP key-generation test case 26, as distributed in [OpenSSL 3.5.8 test vectors](https://github.com/openssl/openssl/blob/openssl-3.5.8/test/recipes/30-test_evp_data/evppkey_ml_dsa_keygen.txt). This does not independently prove the algorithm.
+
+The SLH-DSA-SHAKE-128s standalone test checks NIST ACVP sigGen/sigVer fixture tgId 25 / tcId 214 (deterministic, external, pure). Production-tree coverage lives in `functional_tests` filter `crypto.slh_dsa_basics` (ACVP keyGen vectors plus the low-level `*_ex` API). Neither path is consensus-critical.
 
 System OpenSSL 3.0.13 does not provide the ML-DSA APIs. OpenSSL 3.5.8 was therefore built separately from its release tag in the session workspace, and the project was configured with `OPENSSL_ROOT_DIR` pointing to that installation and `OPENSSL_USE_STATIC_LIBS=TRUE`. Both ML-DSA-65 test cases **passed** with OpenSSL 3.5.8.
 
