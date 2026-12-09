@@ -1,3 +1,10 @@
+// Copyright (c) 2026 PrivacyDataCoin Project
+//
+// Optional ZeroMQ support. The request/reply and PUB topic layout follows the
+// daemon interfaces of the Monero and Zano projects; the implementation is PDC's.
+// Distributed under the MIT/X11 software license, see the accompanying
+// file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+
 #include "include_base_utils.h"
 #include "zmq_daemon.h"
 #include "zmq_server.h"
@@ -6,6 +13,7 @@
 #include "rpc/core_rpc_server.h"
 
 #include <boost/asio/ip/address.hpp>
+#include <algorithm>
 #include <stdexcept>
 
 namespace currency
@@ -34,10 +42,35 @@ namespace currency
         epee::string_tools::buff_to_hex_nodelimer(blob) + "\"}";
     }
 
-    void notify_chain(zmq_server& server, blockchain_storage& chain, const std::vector<block>& blocks)
+    // Cheap stand-in for the eventual hex payload, used only to cap the queue
+    // while the blockchain/pool lock is still held.
+    size_t estimate_transaction_bytes(const transaction& tx)
+    {
+      return 256
+        + tx.vin.size() * 128
+        + tx.vout.size() * 160
+        + tx.extra.size() * 64
+        + tx.attachment.size() * 64
+        + tx.signatures.size() * 96
+        + tx.proofs.size() * 128;
+    }
+
+    size_t estimate_block_bytes(const block& bl)
+    {
+      return estimate_transaction_bytes(bl.miner_tx) + bl.tx_hashes.size() * sizeof(crypto::hash) + 64;
+    }
+
+    struct chain_snapshot
+    {
+      std::vector<block> blocks;
+      std::string pow_difficulty;
+      std::string pos_difficulty;
+    };
+
+    std::vector<std::string> chain_messages(const chain_snapshot& snap)
     {
       std::string ids, full;
-      for (const auto& block : blocks)
+      for (const auto& block : snap.blocks)
       {
         if (!ids.empty())
         {
@@ -48,16 +81,47 @@ namespace currency
         ids += '"' + hash_hex(id) + '"';
         full += full_record(block, id);
       }
-      const auto& first = blocks.front();
-      server.publish("json-minimal-chain_main:{\"first_height\":" + std::to_string(get_block_height(first)) +
-        ",\"first_prev_id\":\"" + hash_hex(first.prev_id) + "\",\"ids\":[" + ids + "]}");
-      server.publish("json-full-chain_main:[" + full + "]");
+      const auto& first = snap.blocks.front();
+      const auto& tip = snap.blocks.back();
+      return {
+        "json-minimal-chain_main:{\"first_height\":" + std::to_string(get_block_height(first)) +
+          ",\"first_prev_id\":\"" + hash_hex(first.prev_id) + "\",\"ids\":[" + ids + "]}",
+        "json-full-chain_main:[" + full + "]",
+        "json-full-miner_data:{\"height\":" + std::to_string(get_block_height(tip) + 1) +
+          ",\"prev_id\":\"" + hash_hex(get_block_hash(tip)) +
+          "\",\"pow_difficulty\":\"" + snap.pow_difficulty +
+          "\",\"pos_difficulty\":\"" + snap.pos_difficulty + "\"}"
+      };
+    }
 
-      const auto& tip = blocks.back();
-      server.publish("json-full-miner_data:{\"height\":" + std::to_string(get_block_height(tip) + 1) +
-        ",\"prev_id\":\"" + hash_hex(get_block_hash(tip)) +
-        "\",\"pow_difficulty\":\"" + chain.get_cached_next_difficulty(false).convert_to<std::string>() +
-        "\",\"pos_difficulty\":\"" + chain.get_cached_next_difficulty(true).convert_to<std::string>() + "\"}");
+    void reject_ipv6_pub_endpoint(const std::string& endpoint)
+    {
+      const auto scheme = endpoint.find("://");
+      if (scheme == std::string::npos)
+        return;
+      const std::string transport = endpoint.substr(0, scheme);
+      if (transport != "tcp" && transport != "udp")
+        return;
+      const std::string rest = endpoint.substr(scheme + 3);
+      if (rest.empty())
+        return;
+
+      // hostname:port and ipv4:port have one colon. Any other colon is IPv6
+      // (bracketed or not), including fe80:: and ::1, which "://[" misses.
+      bool ipv6 = static_cast<size_t>(std::count(rest.begin(), rest.end(), ':')) > 1;
+      if (!ipv6 && rest.front() == '[')
+      {
+        const auto end = rest.find(']');
+        std::string host = end == std::string::npos ? rest.substr(1) : rest.substr(1, end - 1);
+        const auto zone = host.find('%');
+        if (zone != std::string::npos)
+          host.resize(zone);
+        boost::system::error_code error;
+        const auto address = boost::asio::ip::make_address(host, error);
+        ipv6 = end == std::string::npos || error || address.is_v6() || host.find(':') != std::string::npos;
+      }
+      if (ipv6)
+        throw std::invalid_argument("IPv6 is not supported in --zmq-pub; use an IPv4 or hostname TCP endpoint");
     }
   }
 
@@ -86,20 +150,22 @@ namespace currency
       return nullptr;
 
     std::string endpoint;
+    bool external_rpc = false;
     if (port)
     {
       std::string ip = command_line::get_arg(vm, arg_bind_ip);
       if (ip.size() >= 2 && ip.front() == '[' && ip.back() == ']')
         ip = ip.substr(1, ip.size() - 2);
+      if (ip.find(':') != std::string::npos)
+        throw std::invalid_argument("IPv6 is not supported; use an IPv4 --zmq-rpc-bind-ip");
       boost::system::error_code error;
       auto address = boost::asio::ip::make_address(ip, error);
-      if (error)
+      if (error || !address.is_v4())
         throw std::invalid_argument("Invalid --zmq-rpc-bind-ip; expected an IPv4 literal");
-      if (address.is_v6())
-        throw std::invalid_argument("IPv6 is not supported; use an IPv4 --zmq-rpc-bind-ip");
       if (!address.is_loopback() && !command_line::get_arg(vm, arg_external))
         throw std::invalid_argument("External ZMQ RPC requires --confirm-zmq-rpc-external-bind; use a trusted network or SSH tunnel");
-      if (!address.is_loopback())
+      external_rpc = !address.is_loopback();
+      if (external_rpc)
         LOG_PRINT_L0("WARNING: ZMQ RPC has no encryption or authentication; do not expose it to untrusted clients");
       endpoint = "tcp://" + ip + ":" + std::to_string(port);
     }
@@ -107,12 +173,17 @@ namespace currency
     {
       if (pub.empty() || pub.find('\0') != std::string::npos)
         throw std::invalid_argument("Invalid --zmq-pub endpoint");
-      if (pub.find("://[") != std::string::npos || pub.find("://::") != std::string::npos)
-        throw std::invalid_argument("IPv6 is not supported in --zmq-pub; use an IPv4/hostname TCP endpoint");
+      reject_ipv6_pub_endpoint(pub);
       LOG_PRINT_L0("WARNING: ZMQ PUB exposes public chain/mempool events without encryption or authentication: " << pub);
     }
 
-    const bool restricted = command_line::get_arg(vm, arg_restricted);
+    bool restricted = command_line::get_arg(vm, arg_restricted);
+    if (external_rpc)
+    {
+      if (!restricted)
+        LOG_PRINT_L0("ZMQ RPC is bound outside loopback; restricted mode is forced and cannot be disabled");
+      restricted = true;
+    }
     auto report_error = [](const std::string& error) { LOG_ERROR(error); };
     auto server = std::make_shared<zmq_server>(
       [&rpc, restricted](const std::string& request) { return rpc.handle_zmq_request(request, restricted); },
@@ -129,11 +200,23 @@ namespace currency
       auto& chain = cr.get_blockchain_storage();
       chain.set_block_notify([weak, &chain, report_error](const std::vector<block>& blocks)
       {
+        if (blocks.empty())
+          return;
         if (auto server = weak.lock())
         {
           try
           {
-            notify_chain(*server, chain, blocks);
+            // Snapshot under the caller lock. Hex and canonical blobs are built
+            // later on the ZMQ thread so initial sync does not serialize every
+            // block while the pool lock is held.
+            size_t cost = 0;
+            for (const auto& block : blocks)
+              cost += estimate_block_bytes(block) * 2 + 128;
+            chain_snapshot snap;
+            snap.blocks = blocks;
+            snap.pow_difficulty = chain.get_cached_next_difficulty(false).convert_to<std::string>();
+            snap.pos_difficulty = chain.get_cached_next_difficulty(true).convert_to<std::string>();
+            server->publish_deferred(cost, [snap = std::move(snap)]() { return chain_messages(snap); });
           }
           catch (const std::exception& error)
           {
@@ -149,7 +232,11 @@ namespace currency
           {
             server->publish("json-minimal-txpool_add:[{\"id\":\"" + hash_hex(id) +
               "\",\"blob_size\":" + std::to_string(size) + ",\"fee\":" + std::to_string(fee) + "}]");
-            server->publish("json-full-txpool_add:[" + full_record(tx, id) + "]");
+            const size_t cost = estimate_transaction_bytes(tx) * 2 + 128;
+            server->publish_deferred(cost, [tx, id]()
+            {
+              return std::vector<std::string>{"json-full-txpool_add:[" + full_record(tx, id) + "]"};
+            });
           }
           catch (const std::exception& error)
           {

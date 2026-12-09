@@ -166,20 +166,45 @@ TEST(zmq_server, queue_byte_limit_drops_only_overflow)
   server.stop();
 }
 
-TEST(zmq_server, unexpected_worker_failure_is_reported_and_stoppable)
+TEST(zmq_server, throwing_handler_returns_internal_error_and_keeps_running)
 {
   std::atomic<unsigned> errors{0};
-  std::promise<void> failed;
-  auto failure = failed.get_future();
-  currency::zmq_server server([](const std::string&) -> std::string
+  std::atomic<unsigned> fatal{0};
+  std::atomic<unsigned> calls{0};
+  currency::zmq_server server([&](const std::string& request) -> std::string
   {
-    throw std::runtime_error("test handler failure");
-  }, [&](const std::string&) { ++errors; }, [&] { failed.set_value(); });
+    if (calls++ == 0)
+      throw std::runtime_error("test handler failure");
+    return "reply:" + request;
+  }, [&](const std::string&) { ++errors; }, [&] { ++fatal; });
   server.start("tcp://127.0.0.1:*", {});
   std::unique_ptr<void, context_deleter> context(zmq_ctx_new());
   auto client = connect_socket(context.get(), ZMQ_REQ, server.rpc_endpoint());
-  ASSERT_EQ(2, zmq_send(client.get(), "{}", 2, 0));
-  EXPECT_EQ(std::future_status::ready, failure.wait_for(std::chrono::seconds(2)));
+  ASSERT_EQ(3, zmq_send(client.get(), "bad", 3, 0));
+  const auto failed = receive(client.get());
+  EXPECT_NE(std::string::npos, failed.find("\"code\":-32603"));
+  EXPECT_NE(std::string::npos, failed.find("Internal error"));
+  ASSERT_EQ(4, zmq_send(client.get(), "next", 4, 0));
+  EXPECT_EQ("reply:next", receive(client.get()));
   server.stop();
+  EXPECT_EQ(0u, fatal);
   EXPECT_EQ(1u, errors);
+}
+
+TEST(zmq_server, localhost_client_reaches_ipv4_loopback)
+{
+  std::atomic<unsigned> fatal{0};
+  currency::zmq_server server([](const std::string& request) { return "ok:" + request; },
+    [](const std::string&) {}, [&] { ++fatal; });
+  server.start("tcp://127.0.0.1:*", {"tcp://localhost:*"});
+  const auto bound = server.rpc_endpoint();
+  const auto colon = bound.rfind(':');
+  ASSERT_NE(std::string::npos, colon);
+  std::unique_ptr<void, context_deleter> context(zmq_ctx_new());
+  auto client = connect_socket(context.get(), ZMQ_REQ, "tcp://localhost:" + bound.substr(colon + 1));
+  ASSERT_EQ(4, zmq_send(client.get(), "ping", 4, 0));
+  EXPECT_EQ("ok:ping", receive(client.get()));
+  EXPECT_FALSE(server.pub_endpoints().empty());
+  server.stop();
+  EXPECT_EQ(0u, fatal);
 }

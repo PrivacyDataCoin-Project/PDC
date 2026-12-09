@@ -12,6 +12,7 @@
 #include <zmq.h>
 #include <picojson/picojson.h>
 #include <future>
+#include <boost/asio/ip/tcp.hpp>
 
 namespace
 {
@@ -139,6 +140,63 @@ namespace
       return vm;
     }
 
+    uint16_t ephemeral_port()
+    {
+      boost::asio::io_context io;
+      boost::asio::ip::tcp::acceptor acceptor(io);
+      acceptor.open(boost::asio::ip::tcp::v4());
+      acceptor.set_option(boost::asio::ip::tcp::acceptor::reuse_address(true));
+      acceptor.bind(boost::asio::ip::tcp::endpoint(boost::asio::ip::tcp::v4(), 0));
+      return acceptor.local_endpoint().port();
+    }
+
+    std::string rpc_roundtrip(currency::zmq_server& server, const std::string& request, const std::string& endpoint = {})
+    {
+      std::unique_ptr<void, zmq_context_deleter> context(zmq_ctx_new());
+      if (!context)
+        throw std::runtime_error("zmq_ctx_new failed");
+      std::unique_ptr<void, zmq_socket_deleter> socket(zmq_socket(context.get(), ZMQ_REQ));
+      if (!socket)
+        throw std::runtime_error(zmq_strerror(zmq_errno()));
+      const int timeout = 2000, linger = 0;
+      const std::string target = endpoint.empty() ? server.rpc_endpoint() : endpoint;
+      if (zmq_setsockopt(socket.get(), ZMQ_RCVTIMEO, &timeout, sizeof(timeout)) ||
+          zmq_setsockopt(socket.get(), ZMQ_SNDTIMEO, &timeout, sizeof(timeout)) ||
+          zmq_setsockopt(socket.get(), ZMQ_LINGER, &linger, sizeof(linger)) ||
+          zmq_connect(socket.get(), target.c_str()) ||
+          zmq_send(socket.get(), request.data(), request.size(), 0) < 0)
+        throw std::runtime_error(zmq_strerror(zmq_errno()));
+      return receive_frame(socket.get());
+    }
+
+    static int64_t json_rpc_code(const std::string& body, std::string* message = nullptr, std::string* id = nullptr)
+    {
+      epee::serialization::portable_storage response;
+      if (!response.load_from_json(body))
+        return 999999;
+      if (id)
+        response.get_value("id", *id, nullptr);
+      auto section = response.open_section("error", nullptr, false);
+      int64_t code = 999998;
+      if (!section || !response.get_value("code", code, section))
+        return 999998;
+      if (message)
+        response.get_value("message", *message, section);
+      return code;
+    }
+
+    static std::string nested_json(unsigned depth)
+    {
+      std::string value;
+      value.reserve(depth * 6 + 1);
+      for (unsigned i = 0; i < depth; ++i)
+        value += "{\"a\":";
+      value += "1";
+      for (unsigned i = 0; i < depth; ++i)
+        value += '}';
+      return value;
+    }
+
     void expect_error(const std::string& request, bool restricted, int code, const std::string& id)
     {
       epee::serialization::portable_storage response;
@@ -184,6 +242,89 @@ TEST_F(zmq_rpc, reject_external_and_invalid_binds_before_starting)
     core, rpc, [] {}), std::invalid_argument);
   EXPECT_THROW(currency::start_zmq(options({"--zmq-rpc-bind-port", "19112", "--zmq-rpc-bind-ip", "invalid"}),
     core, rpc, [] {}), std::invalid_argument);
+}
+
+TEST_F(zmq_rpc, external_bind_forces_restricted_mode)
+{
+  const std::string sensitive = R"({"jsonrpc":"2.0","id":"pool","method":"reset_transaction_pool","params":{}})";
+  const auto external_port = std::to_string(ephemeral_port());
+  EXPECT_THROW(currency::start_zmq(options({"--zmq-rpc-bind-port", external_port, "--zmq-rpc-bind-ip", "0.0.0.0"}),
+    core, rpc, [] {}), std::invalid_argument);
+
+  std::atomic<unsigned> fatal{0};
+  auto external = currency::start_zmq(options({"--zmq-rpc-bind-port", external_port, "--zmq-rpc-bind-ip", "0.0.0.0",
+    "--confirm-zmq-rpc-external-bind"}), core, rpc, [&] { ++fatal; });
+  ASSERT_TRUE(external != nullptr);
+  const auto colon = external->rpc_endpoint().rfind(':');
+  ASSERT_NE(std::string::npos, colon);
+  const auto forced = rpc_roundtrip(*external, sensitive, "tcp://127.0.0.1:" + external->rpc_endpoint().substr(colon + 1));
+  std::string forced_message;
+  EXPECT_EQ(-32601, json_rpc_code(forced, &forced_message)) << forced;
+  EXPECT_NE(std::string::npos, forced_message.find("restricted")) << forced;
+  external->stop();
+  EXPECT_EQ(0u, fatal);
+
+  initialize_core();
+  ASSERT_TRUE(initialized);
+  auto loopback = currency::start_zmq(options({"--zmq-rpc-bind-port", std::to_string(ephemeral_port()),
+    "--zmq-rpc-bind-ip", "127.0.0.1"}), core, rpc, [&] { ++fatal; });
+  ASSERT_TRUE(loopback != nullptr);
+  const auto open = rpc_roundtrip(*loopback, sensitive);
+  std::string open_message;
+  EXPECT_NE(-32601, json_rpc_code(open, &open_message)) << open;
+  EXPECT_EQ(std::string::npos, open_message.find("restricted")) << open;
+  EXPECT_NE(std::string::npos, open.find("status")) << open;
+  loopback->stop();
+  EXPECT_EQ(0u, fatal);
+}
+
+TEST_F(zmq_rpc, ipv6_endpoints_are_rejected)
+{
+  for (const char* ip : {"::1", "fe80::1", "fe80::abcd", "[::1]", "0:0:0:0:0:0:0:1"})
+  {
+    EXPECT_THROW(currency::start_zmq(options({"--zmq-rpc-bind-port", "19112", "--zmq-rpc-bind-ip", ip}),
+      core, rpc, [] {}), std::invalid_argument) << ip;
+  }
+  for (const char* pub : {"tcp://[::1]:19113", "tcp://::1:19113", "tcp://fe80::1:19113",
+      "tcp://[fe80::abcd]:19113", "tcp://[fe80::1%eth0]:19113"})
+  {
+    EXPECT_THROW(currency::start_zmq(options({"--zmq-pub", pub}), core, rpc, [] {}), std::invalid_argument) << pub;
+  }
+
+  std::atomic<unsigned> fatal{0};
+  auto server = currency::start_zmq(options({"--zmq-rpc-bind-port", std::to_string(ephemeral_port()),
+    "--zmq-rpc-bind-ip", "127.0.0.1", "--zmq-pub", "tcp://127.0.0.1:*", "--zmq-pub", "tcp://localhost:*"}),
+    core, rpc, [&] { ++fatal; });
+  ASSERT_TRUE(server != nullptr);
+  EXPECT_EQ(2u, server->pub_endpoints().size());
+  const auto colon = server->rpc_endpoint().rfind(':');
+  ASSERT_NE(std::string::npos, colon);
+  const auto reply = rpc_roundtrip(*server, R"({"jsonrpc":"2.0","id":"v4","method":"not_a_method","params":{}})",
+    "tcp://localhost:" + server->rpc_endpoint().substr(colon + 1));
+  std::string reply_id;
+  EXPECT_EQ(-32601, json_rpc_code(reply, nullptr, &reply_id)) << reply;
+  EXPECT_EQ("v4", reply_id) << reply;
+  server->stop();
+  EXPECT_EQ(0u, fatal);
+}
+
+TEST_F(zmq_rpc, json_depth_and_size_limits)
+{
+  expect_error(nested_json(currency::zmq_wallet_rpc::max_json_depth), false, -32600, "");
+  const auto too_deep = rpc.handle_zmq_request(nested_json(currency::zmq_wallet_rpc::max_json_depth + 1), false);
+  std::string deep_message;
+  EXPECT_EQ(-32700, json_rpc_code(too_deep, &deep_message)) << too_deep;
+  EXPECT_NE(std::string::npos, deep_message.find("nesting")) << too_deep;
+
+  std::string oversized(currency::zmq_wallet_rpc::max_json_request_size + 1, ' ');
+  oversized += "{}";
+  const auto too_big = rpc.handle_zmq_request(oversized, false);
+  std::string big_message;
+  EXPECT_EQ(-32600, json_rpc_code(too_big, &big_message)) << too_big;
+  EXPECT_NE(std::string::npos, big_message.find("1 MiB")) << too_big;
+
+  expect_error(std::string("  ") + R"({"jsonrpc":"2.0","id":"pad","method":"not_a_method","params":{"a":{"b":1}}})" + "\n",
+    false, -32601, "pad");
 }
 
 TEST_F(zmq_rpc, committed_block_and_pool_hooks_skip_duplicates_and_rejections)
