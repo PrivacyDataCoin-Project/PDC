@@ -17,6 +17,7 @@
 #define CURRENCY_MAX_BLOCK_NUMBER                       500000000
 #define CURRENCY_MAX_BLOCK_SIZE                         500000000  // block header blob limit, never used!
 #define CURRENCY_TX_MAX_ALLOWED_INPUTS                  256        // limited primarily by asset surjection proof
+#define CURRENCY_TX_PRACTICAL_MAX_INPUTS                80         // limited by current tx size limit and typical input size; used in wallet to limit number of inputs in a single tx
 #define CURRENCY_TX_MAX_ALLOWED_OUTS                    2000
 #define CURRENCY_TX_MIN_ALLOWED_OUTS                    2      // effective starting HF4 Zarcanum
 #define CURRENCY_PUBLIC_ADDRESS_BASE58_PREFIX           0x1989   // addresses start with 'Px'
@@ -294,7 +295,7 @@ static_assert(CURRENCY_PUBLIC_INTEG_ADDRESS_BASE58_PREFIX != CURRENCY_PUBLIC_INT
 #define ZANO_HARDFORK_07_MIN_BUILD_VER                  4
 // HF8: force upgraded nodes before PoS strict sequence limit (h>57000).
 #define ZANO_HARDFORK_08_AFTER_HEIGHT                   50000
-#define ZANO_HARDFORK_08_MIN_BUILD_VER                  11
+#define ZANO_HARDFORK_08_MIN_BUILD_VER                  15
 #else
 // Testnet
 #define ZANO_HARDFORK_01_AFTER_HEIGHT                   0

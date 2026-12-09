@@ -872,6 +872,8 @@ namespace wallet_public
       uint64_t    amount;
       std::string payment_id_hex;
       uint64_t    fee;
+      uint64_t    max_inputs = 0;
+      uint64_t    min_outputs = 0;
 
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE(mixin)              DOC_DSCR("Number of outputs from the blockchain to mix with when sending a transaction to improve privacy.") DOC_EXMP(15) DOC_END
@@ -879,6 +881,8 @@ namespace wallet_public
         KV_SERIALIZE(amount)             DOC_DSCR("Threshold amount of native coins to sweep.") DOC_EXMP(1000000000000) DOC_END
         KV_SERIALIZE(payment_id_hex)     DOC_DSCR("Payment ID associated with the transaction in hexadecimal format.") DOC_EXMP("1dfe5a88ff9effb3") DOC_END
         KV_SERIALIZE(fee)                DOC_DSCR("Transaction fee required for processing the transaction.") DOC_EXMP(10000000000) DOC_END
+        KV_SERIALIZE(max_inputs)         DOC_DSCR("[optional] Maximum number of inputs in sweeping transaction. Default is the maximum possible.") DOC_EXMP(80) DOC_END
+        KV_SERIALIZE(min_outputs)        DOC_DSCR("[optional] Minimum number of outputs in sweeping transaction. Default is the minimum possible.") DOC_EXMP(2) DOC_END
       END_KV_SERIALIZE_MAP()
     };
 

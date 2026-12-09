@@ -41,6 +41,8 @@
 #define API_RETURN_CODE_DISCONNECTED                            "DISCONNECTED"
 #define API_RETURN_CODE_UNINITIALIZED                           "UNINITIALIZED"
 #define API_RETURN_CODE_TX_IS_TOO_BIG                           "TX_IS_TOO_BIG"
+#define API_RETURN_CODE_TX_HAS_TOO_MANY_OUTPUTS                 "TX_HAS_TOO_MANY_OUTPUTS"
+#define API_RETURN_CODE_TX_HAS_TOO_MANY_INPUTS                  "TX_HAS_TOO_MANY_INPUTS"
 #define API_RETURN_CODE_TX_REJECTED                             "TX_REJECTED"
 #define API_RETURN_CODE_HTLC_ORIGIN_HASH_MISSMATCHED            "HTLC_ORIGIN_HASH_MISSMATCHED"
 #define API_RETURN_CODE_WRAP                                    "WRAP"
