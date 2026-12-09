@@ -75,6 +75,8 @@ if(ENABLE_ZMQ)
   # Scope libzmq's generic options so BUILD_TESTS does not change PDC's test build.
   function(add_pdc_zeromq)
     set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
+    # CMake 4+ rejects libzmq's cmake_minimum_required(< 3.5); allow configure.
+    set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
     set(BUILD_SHARED OFF)
     set(BUILD_STATIC ON)
     set(BUILD_TESTS OFF)
@@ -91,6 +93,19 @@ if(ENABLE_ZMQ)
     set(WITH_DOCS OFF)
     set(ENABLE_CPACK OFF)
     set(ENABLE_PRECOMPILED OFF)
+
+    # Apple libc already provides strlcpy/strnlen; check_cxx_symbol_exists often
+    # fails under modern SDKs and then libzmq emits conflicting static wrappers.
+    # Also force kqueue: empty POLLER cache from a prior failed configure would
+    # otherwise wipe a normal-scope default during libzmq's set(... CACHE ...).
+    if(APPLE)
+      set(POLLER "kqueue" CACHE STRING "Choose polling system for I/O threads" FORCE)
+      # API poller only supports poll|select (not kqueue).
+      set(API_POLLER "select" CACHE STRING "Choose polling system for zmq_poll(er)_*" FORCE)
+      set(ZMQ_HAVE_STRLCPY 1)
+      set(HAVE_STRNLEN 1)
+    endif()
+
     add_subdirectory(zeromq EXCLUDE_FROM_ALL)
   endfunction()
   add_pdc_zeromq()

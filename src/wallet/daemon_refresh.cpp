@@ -141,7 +141,12 @@ namespace tools
       if (!context)
         throw std::runtime_error(zmq_strerror(zmq_errno()));
       auto sub = make_socket(context.get(), ZMQ_SUB);
-      const int ipv6 = 1, hwm = 1000, heartbeat = 1000, timeout = 3000;
+      // Match zmq_server: only enable dual-stack for explicit IPv6/wildcard forms.
+      // Unconditional ZMQ_IPV6 makes tcp://localhost prefer ::1 while daemons
+      // typically bind IPv4 127.0.0.1, so subscriptions never arrive on macOS.
+      const bool want_ipv6 = endpoint.find("://[") != std::string::npos
+          || endpoint.find("://::") != std::string::npos;
+      const int ipv6 = want_ipv6 ? 1 : 0, hwm = 1000, heartbeat = 1000, timeout = 3000;
       const int64_t max_size = 16 * 1024 * 1024;
       check(zmq_setsockopt(sub.get(), ZMQ_IPV6, &ipv6, sizeof(ipv6)), "ZMQ_IPV6");
       check(zmq_setsockopt(sub.get(), ZMQ_RCVHWM, &hwm, sizeof(hwm)), "ZMQ_RCVHWM");
