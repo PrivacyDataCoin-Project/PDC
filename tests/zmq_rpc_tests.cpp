@@ -6,6 +6,8 @@
 #include "common/db_backend_selector.h"
 #include "rpc/zmq_wallet_rpc.h"
 #include "wallet/wallet2.h"
+#include "wallet/wallet_rpc_server.h"
+#include "wallet/wallet_rpc_server_error_codes.h"
 
 #include <zmq.h>
 #include <picojson/picojson.h>
@@ -13,6 +15,22 @@
 
 namespace
 {
+  class failing_wallet_provider : public tools::i_wallet_provider
+  {
+  public:
+    explicit failing_wallet_provider(const std::string& error_code) : m_error_code(error_code) {}
+
+    std::shared_ptr<tools::wallet2> get_wallet() override
+    {
+      if (m_error_code.empty())
+        throw tools::error::no_connection_to_daemon("test", "sendrawtransaction");
+      throw tools::error::wallet_error("test", "Wallet transfer failed", m_error_code);
+    }
+
+  private:
+    std::string m_error_code;
+  };
+
   struct zmq_context_deleter
   {
     void operator()(void* context) const { zmq_ctx_term(context); }
@@ -281,6 +299,32 @@ TEST_F(zmq_rpc, wallet_binary_blocks_and_pool_match_native_handlers_without_http
   ASSERT_TRUE(rpc.on_get_tx_pool(pool_req, pool_expected, context));
   ASSERT_TRUE(proxy.call_COMMAND_RPC_GET_TX_POOL(pool_req, pool_actual));
   EXPECT_EQ(epee::serialization::store_t_to_binary(pool_expected), epee::serialization::store_t_to_binary(pool_actual));
+}
+
+TEST(wallet_rpc, uncoded_transfer_failure_reports_exception_instead_of_empty_message)
+{
+  failing_wallet_provider provider("");
+  tools::wallet_rpc_server server(&provider);
+  tools::wallet_public::COMMAND_RPC_TRANSFER::request req{};
+  tools::wallet_public::COMMAND_RPC_TRANSFER::response res{};
+  epee::json_rpc::error error{};
+  tools::wallet_rpc_server::connection_context context{};
+  ASSERT_FALSE(server.on_transfer(req, res, error, context));
+  EXPECT_EQ(WALLET_RPC_ERROR_CODE_GENERIC_TRANSFER_ERROR, error.code);
+  EXPECT_NE(std::string::npos, error.message.find("no connection to daemon"));
+}
+
+TEST(wallet_rpc, coded_transfer_failure_preserves_error_code_message)
+{
+  failing_wallet_provider provider("TRANSFER_REJECTED");
+  tools::wallet_rpc_server server(&provider);
+  tools::wallet_public::COMMAND_RPC_TRANSFER::request req{};
+  tools::wallet_public::COMMAND_RPC_TRANSFER::response res{};
+  epee::json_rpc::error error{};
+  tools::wallet_rpc_server::connection_context context{};
+  ASSERT_FALSE(server.on_transfer(req, res, error, context));
+  EXPECT_EQ(WALLET_RPC_ERROR_CODE_GENERIC_TRANSFER_ERROR, error.code);
+  EXPECT_EQ("TRANSFER_REJECTED", error.message);
 }
 
 TEST_F(zmq_rpc, restricted_transaction_submission_reports_rejection_not_disconnection)

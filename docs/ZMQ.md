@@ -199,6 +199,8 @@ appropriately firewalled RPC endpoint when those write operations are needed.
 Blocked writes report code `403` with the `--restricted-zmq-rpc` flag and guidance
 to remove it on a trusted endpoint. Wallets surface this daemon rejection rather
 than reporting a lost connection.
+Wallet RPC transfer failures with code `-4` report the wallet error code when
+available, or the exception description otherwise, rather than an empty message.
 
 Requests are limited to 16 MiB and replies to 64 MiB. Block synchronization
 batches are shortened to fit; the next request resumes from the returned chain
