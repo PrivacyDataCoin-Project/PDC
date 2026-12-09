@@ -67,7 +67,51 @@ endif()
 
 add_subdirectory(miniupnp/miniupnpc)
 
+if(ENABLE_ZMQ)
+  # libzmq is MPL-2.0, not PDC's MIT license. The submodule tree keeps its own LICENSE.
+  if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/zeromq/CMakeLists.txt")
+    message(FATAL_ERROR "ZeroMQ submodule missing; run: git submodule update --init contrib/zeromq")
+  endif()
 
+  # Scope libzmq's generic options so BUILD_TESTS does not change PDC's test build.
+  function(add_pdc_zeromq)
+    set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
+    # CMake 4+ rejects libzmq's cmake_minimum_required(< 3.5); allow configure.
+    set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
+    set(BUILD_SHARED OFF)
+    set(BUILD_STATIC ON)
+    set(BUILD_TESTS OFF)
+    set(ZMQ_BUILD_TESTS OFF)
+    set(ENABLE_DRAFTS OFF)
+    set(ENABLE_CURVE OFF)
+    set(WITH_LIBSODIUM OFF)
+    set(WITH_LIBBSD OFF)
+    set(WITH_OPENPGM OFF)
+    set(WITH_NORM OFF)
+    set(WITH_VMCI OFF)
+    set(WITH_PERF_TOOL OFF)
+    set(WITH_DOC OFF)
+    set(WITH_DOCS OFF)
+    set(ENABLE_CPACK OFF)
+    set(ENABLE_PRECOMPILED OFF)
+
+    # Apple libc already provides strlcpy/strnlen; check_cxx_symbol_exists often
+    # fails under modern SDKs and then libzmq emits conflicting static wrappers.
+    # Also force kqueue: empty POLLER cache from a prior failed configure would
+    # otherwise wipe a normal-scope default during libzmq's set(... CACHE ...).
+    if(APPLE)
+      set(POLLER "kqueue" CACHE STRING "Choose polling system for I/O threads" FORCE)
+      # API poller only supports poll|select (not kqueue).
+      set(API_POLLER "select" CACHE STRING "Choose polling system for zmq_poll(er)_*" FORCE)
+      set(ZMQ_HAVE_STRLCPY 1)
+      set(HAVE_STRNLEN 1)
+    endif()
+
+    add_subdirectory(zeromq EXCLUDE_FROM_ALL)
+  endfunction()
+  add_pdc_zeromq()
+  set_property(TARGET libzmq-static PROPERTY FOLDER "contrib")
+endif()
 
 set_property(TARGET libminiupnpc-static PROPERTY FOLDER "contrib")
 set_property(TARGET zlibstatic PROPERTY FOLDER "contrib")

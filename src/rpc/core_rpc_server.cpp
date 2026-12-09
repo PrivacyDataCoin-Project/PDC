@@ -18,6 +18,10 @@ using namespace epee;
 #include "crypto/hash.h"
 #include "core_rpc_server_error_codes.h"
 
+#include <set>
+#include <algorithm>
+#include <vector>
+#include "zmq_wallet_rpc.h"
 
 
 namespace currency
@@ -27,6 +31,267 @@ namespace currency
     const command_line::arg_descriptor<std::string> arg_rpc_bind_ip    ("rpc-bind-ip", "", "127.0.0.1");
     const command_line::arg_descriptor<std::string> arg_rpc_bind_port  ("rpc-bind-port", "", std::to_string(RPC_DEFAULT_PORT));
     const command_line::arg_descriptor<bool> arg_rpc_ignore_status     ("rpc-ignore-offline", "Let rpc calls despite online/offline status");
+
+    enum class json_request_kind { object, not_object, malformed, too_deep };
+
+    bool json_hex(char c)
+    {
+      return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+    }
+
+    bool json_read_string(const std::string& in, size_t& i)
+    {
+      const size_t n = in.size();
+      if (i >= n || in[i] != '"')
+        return false;
+      ++i;
+      while (i < n)
+      {
+        const unsigned char c = static_cast<unsigned char>(in[i++]);
+        if (c == '"')
+          return true;
+        if (c < 0x20)
+          return false;
+        if (c != '\\')
+          continue;
+        if (i >= n)
+          return false;
+        const char escaped = in[i++];
+        switch (escaped)
+        {
+        case '"': case '\\': case '/': case 'b': case 'f': case 'n': case 'r': case 't':
+          break;
+        case 'u':
+          for (int k = 0; k < 4; ++k)
+          {
+            if (i >= n || !json_hex(in[i++]))
+              return false;
+          }
+          break;
+        default:
+          return false;
+        }
+      }
+      return false;
+    }
+
+    bool json_read_number(const std::string& in, size_t& i)
+    {
+      const size_t n = in.size();
+      if (i < n && in[i] == '-')
+        ++i;
+      if (i >= n || in[i] < '0' || in[i] > '9')
+        return false;
+      if (in[i] == '0')
+        ++i;
+      else
+        while (i < n && in[i] >= '0' && in[i] <= '9')
+          ++i;
+      if (i < n && in[i] == '.')
+      {
+        ++i;
+        if (i >= n || in[i] < '0' || in[i] > '9')
+          return false;
+        while (i < n && in[i] >= '0' && in[i] <= '9')
+          ++i;
+      }
+      if (i < n && (in[i] == 'e' || in[i] == 'E'))
+      {
+        ++i;
+        if (i < n && (in[i] == '+' || in[i] == '-'))
+          ++i;
+        if (i >= n || in[i] < '0' || in[i] > '9')
+          return false;
+        while (i < n && in[i] >= '0' && in[i] <= '9')
+          ++i;
+      }
+      return true;
+    }
+
+    bool json_literal(const std::string& in, size_t& i, const char* literal)
+    {
+      const size_t len = std::char_traits<char>::length(literal);
+      if (in.compare(i, len, literal) != 0)
+        return false;
+      if (i + len < in.size())
+      {
+        const unsigned char next = static_cast<unsigned char>(in[i + len]);
+        if ((next >= '0' && next <= '9') || (next >= 'A' && next <= 'Z') ||
+            (next >= 'a' && next <= 'z') || next == '_')
+          return false;
+      }
+      i += len;
+      return true;
+    }
+
+    // Non-recursive structural check. epee then parses the object once.
+    json_request_kind inspect_json_request(const std::string& in)
+    {
+      const size_t n = in.size();
+      size_t i = 0;
+      auto skip_ws = [&]()
+      {
+        while (i < n)
+        {
+          const char c = in[i];
+          if (c != ' ' && c != '\t' && c != '\r' && c != '\n')
+            break;
+          ++i;
+        }
+      };
+
+      enum class phase { value, key, colon, after_object, after_array, done };
+      struct level { bool object; bool value_seen; };
+      std::vector<level> stack;
+      stack.reserve(8);
+      phase state = phase::value;
+      bool top_is_object = false;
+
+      auto finish_value = [&]()
+      {
+        if (stack.empty())
+        {
+          state = phase::done;
+          return;
+        }
+        stack.back().value_seen = true;
+        state = stack.back().object ? phase::after_object : phase::after_array;
+      };
+      auto close_container = [&]() -> bool
+      {
+        if (stack.empty())
+          return false;
+        stack.pop_back();
+        if (stack.empty())
+          state = phase::done;
+        else
+        {
+          stack.back().value_seen = true;
+          state = stack.back().object ? phase::after_object : phase::after_array;
+        }
+        return true;
+      };
+
+      while (state != phase::done)
+      {
+        skip_ws();
+        if (i >= n)
+          return json_request_kind::malformed;
+        const char c = in[i];
+        switch (state)
+        {
+        case phase::value:
+          if (c == '{' || c == '[')
+          {
+            const bool object = c == '{';
+            if (stack.empty())
+              top_is_object = object;
+            if (stack.size() >= zmq_wallet_rpc::max_json_depth)
+              return json_request_kind::too_deep;
+            stack.push_back(level{object, false});
+            state = object ? phase::key : phase::value;
+            ++i;
+          }
+          else if (c == ']' && !stack.empty() && !stack.back().object && !stack.back().value_seen)
+          {
+            ++i;
+            if (!close_container())
+              return json_request_kind::malformed;
+          }
+          else if (c == '"')
+          {
+            if (!json_read_string(in, i))
+              return json_request_kind::malformed;
+            finish_value();
+          }
+          else if (c == '-' || (c >= '0' && c <= '9'))
+          {
+            if (!json_read_number(in, i))
+              return json_request_kind::malformed;
+            finish_value();
+          }
+          else if (c == 't')
+          {
+            if (!json_literal(in, i, "true"))
+              return json_request_kind::malformed;
+            finish_value();
+          }
+          else if (c == 'f')
+          {
+            if (!json_literal(in, i, "false"))
+              return json_request_kind::malformed;
+            finish_value();
+          }
+          else if (c == 'n')
+          {
+            if (!json_literal(in, i, "null"))
+              return json_request_kind::malformed;
+            finish_value();
+          }
+          else
+            return json_request_kind::malformed;
+          break;
+        case phase::key:
+          if (c == '}' && !stack.empty() && !stack.back().value_seen)
+          {
+            ++i;
+            if (!close_container())
+              return json_request_kind::malformed;
+          }
+          else if (c == '"')
+          {
+            if (!json_read_string(in, i))
+              return json_request_kind::malformed;
+            state = phase::colon;
+          }
+          else
+            return json_request_kind::malformed;
+          break;
+        case phase::colon:
+          if (c != ':')
+            return json_request_kind::malformed;
+          ++i;
+          state = phase::value;
+          break;
+        case phase::after_object:
+          if (c == ',')
+          {
+            ++i;
+            state = phase::key;
+          }
+          else if (c == '}')
+          {
+            ++i;
+            if (!close_container())
+              return json_request_kind::malformed;
+          }
+          else
+            return json_request_kind::malformed;
+          break;
+        case phase::after_array:
+          if (c == ',')
+          {
+            ++i;
+            state = phase::value;
+          }
+          else if (c == ']')
+          {
+            ++i;
+            if (!close_container())
+              return json_request_kind::malformed;
+          }
+          else
+            return json_request_kind::malformed;
+          break;
+        case phase::done:
+          break;
+        }
+      }
+      skip_ws();
+      if (i != n || !stack.empty())
+        return json_request_kind::malformed;
+      return top_is_object ? json_request_kind::object : json_request_kind::not_object;
+    }
   }
   //-----------------------------------------------------------------------------------
   void core_rpc_server::init_options(boost::program_options::options_description& desc)
@@ -61,6 +326,143 @@ namespace currency
     bool r = handle_command_line(vm);
     CHECK_AND_ASSERT_MES(r, false, "Failed to process command line in core_rpc_server");
     return epee::http_server_impl_base<core_rpc_server, connection_context>::init(m_port, m_bind_ip);
+  }
+  //------------------------------------------------------------------------------------------------------------------------------
+  std::string core_rpc_server::handle_zmq_request(const std::string& request, bool restricted)
+  {
+    if (request.compare(0, zmq_wallet_rpc::prefix_size, zmq_wallet_rpc::prefix) == 0)
+    {
+      auto reply = [](uint32_t code, const std::string& body)
+      {
+        zmq_wallet_rpc::response value{code, body};
+        std::string encoded;
+        if (!epee::serialization::store_t_to_binary(value, encoded))
+          throw std::runtime_error("Cannot encode ZMQ wallet RPC response");
+        return std::string(zmq_wallet_rpc::prefix, zmq_wallet_rpc::prefix_size) + encoded;
+      };
+      auto reject = [&](uint32_t code, const char* message)
+      {
+        LOG_PRINT_L1("ZMQ wallet RPC rejected request: " << message);
+        return reply(code, message);
+      };
+      zmq_wallet_rpc::request operation;
+      if (request.size() > zmq_wallet_rpc::max_request_size ||
+          !epee::serialization::load_t_from_binary(operation, request.substr(zmq_wallet_rpc::prefix_size)))
+        return reject(400, "Invalid wallet RPC envelope");
+      if (operation.uri == "/json_rpc")
+      {
+        if (operation.body.compare(0, zmq_wallet_rpc::prefix_size, zmq_wallet_rpc::prefix) == 0)
+          return reject(400, "Nested binary wallet RPC envelopes are not allowed");
+        const auto body = handle_zmq_request(operation.body, restricted);
+        if (body.size() > zmq_wallet_rpc::max_response_size - 1024)
+          return reject(413, "Wallet RPC response exceeds 64 MiB");
+        return reply(200, body);
+      }
+      static const std::set<std::string> reads = {
+        "/getheight", "/gettransactions", "/getinfo", "/getblocks.bin", "/get_o_indexes.bin",
+        "/getrandom_outs1.bin", "/getrandom_outs3.bin", "/getrandom_outs4.bin",
+        "/get_tx_pool.bin", "/check_keyimages.bin", "/get_pos_details.bin"
+      };
+      static const std::set<std::string> writes = {
+        "/sendrawtransaction", "/force_relay", "/start_mining", "/stop_mining"
+      };
+      if (restricted && writes.count(operation.uri))
+        return reject(403, "Operation blocked by --restricted-zmq-rpc; remove this flag on a trusted loopback daemon endpoint to allow transaction submission and mining. Non-loopback binds stay restricted");
+      if (!reads.count(operation.uri) && !writes.count(operation.uri))
+        return reject(403, "Wallet RPC operation unavailable");
+
+      connection_context context = AUTO_VAL_INIT(context);
+      std::string body;
+      if (operation.uri == "/getblocks.bin")
+      {
+        COMMAND_RPC_GET_BLOCKS_FAST::request req = AUTO_VAL_INIT(req);
+        COMMAND_RPC_GET_BLOCKS_FAST::response res = AUTO_VAL_INIT(res);
+        if (!epee::serialization::load_t_from_binary(req, operation.body))
+          return reject(400, "Invalid block synchronization request");
+        if (!on_get_blocks(req, res, context))
+          return reject(500, "Block synchronization failed");
+        while (true)
+        {
+          if (!epee::serialization::store_t_to_binary(res, body))
+            return reject(500, "Cannot encode block synchronization response");
+          if (body.size() <= zmq_wallet_rpc::max_response_size - 1024)
+            break;
+          if (res.blocks.size() <= 1)
+            return reject(413, "A single block exceeds the 64 MiB wallet RPC limit");
+          res.blocks.resize((res.blocks.size() + 1) / 2);
+        }
+      }
+      else
+      {
+        epee::net_utils::http::http_request_info query;
+        epee::net_utils::http::http_response_info response = AUTO_VAL_INIT(response);
+        query.m_URI = operation.uri;
+        query.m_body = operation.body;
+        response.m_response_code = 200;
+        bool found = false;
+        if (!handle_http_request_map(query, response, context, found) || !found)
+          return reject(500, "Wallet RPC operation failed");
+        body = std::move(response.m_body);
+      }
+      if (body.size() > zmq_wallet_rpc::max_response_size - 1024)
+        return reject(413, "Wallet RPC response exceeds 64 MiB");
+      return reply(200, body);
+    }
+
+    epee::serialization::portable_storage storage;
+    epee::json_rpc::error_response error = AUTO_VAL_INIT(error);
+    error.jsonrpc = "2.0";
+    error.id = epee::serialization::storage_entry(std::string());
+    auto fail = [&](int code, const char* message)
+    {
+      error.error.code = code;
+      error.error.message = message;
+      LOG_PRINT_L1("ZMQ RPC rejected request: " << message);
+      return epee::serialization::store_t_to_json(error);
+    };
+    if (request.size() > zmq_wallet_rpc::max_json_request_size)
+      return fail(-32600, "JSON-RPC request exceeds 1 MiB");
+    switch (inspect_json_request(request))
+    {
+    case json_request_kind::malformed:
+      return fail(-32700, "Parse error");
+    case json_request_kind::too_deep:
+      return fail(-32700, "JSON nesting exceeds 32");
+    case json_request_kind::not_object:
+      return fail(-32600, "Invalid Request");
+    case json_request_kind::object:
+      break;
+    }
+    if (!storage.load_from_json(request))
+      return fail(-32600, "Unsupported request values");
+    storage.get_value("id", error.id, nullptr);
+    std::string method, version;
+    if (!storage.get_value("method", method, nullptr) ||
+        !storage.get_value("jsonrpc", version, nullptr) || version != "2.0")
+      return fail(-32600, "Invalid Request");
+    if (restricted)
+    {
+      static const std::set<std::string> allowed = {
+        "getblockcount", "getlastblockheader", "getblockheaderbyhash", "getblockheaderbyheight",
+        "getinfo", "get_pool_info", "get_all_pool_tx_list", "get_tx_details",
+        "get_pool_txs_brief_details", "get_current_core_tx_expiration_median",
+        "get_est_height_from_date", "get_alias_details", "get_alias_by_address", "get_alias_reward",
+        "get_all_alias_details", "get_aliases", "get_blocks_details", "get_asset_info",
+        "getrandom_outs1", "getrandom_outs3", "getrandom_outs4"
+      };
+      if (!allowed.count(method))
+        return fail(-32601, "Method unavailable in restricted ZMQ RPC");
+    }
+
+    epee::net_utils::http::http_request_info query;
+    epee::net_utils::http::http_response_info response = AUTO_VAL_INIT(response);
+    connection_context context = AUTO_VAL_INIT(context);
+    query.m_URI = "/json_rpc";
+    query.m_body = request;
+    bool found = false;
+    if (!handle_http_request_map(query, response, context, found) || response.m_body.empty())
+      return fail(-32603, "Internal error");
+    return response.m_body;
   }
   //------------------------------------------------------------------------------------------------------------------------------
   bool core_rpc_server::check_core_ready_(const std::string& calling_method)

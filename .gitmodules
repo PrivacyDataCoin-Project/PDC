@@ -21,3 +21,6 @@
 [submodule "contrib/randomx"]
 	path = contrib/randomx
 	url = https://github.com/PrivacyDataCoin-Project/RandomARQ.git
+[submodule "contrib/zeromq"]
+	path = contrib/zeromq
+	url = https://github.com/zeromq/libzmq.git

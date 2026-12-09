@@ -25,3 +25,7 @@ pdc_atomic_swap_example/
 REMEDIATION_PROCESS.md
 PLAIN_WALLET_API.md
 GO_CHECKLIST_STATUS.md
+
+# Local build noise
+rebuild.log
+unittests_log/
