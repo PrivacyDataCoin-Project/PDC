@@ -37,7 +37,7 @@ Options are also accepted in the daemon configuration file, without the `--`:
 | Option | Default | Meaning |
 |---|---|---|
 | `zmq-rpc-bind-port` | `0` | RPC TCP port; zero disables request/reply |
-| `zmq-rpc-bind-ip` | `127.0.0.1` | IPv4 or IPv6 literal |
+| `zmq-rpc-bind-ip` | `127.0.0.1` | IPv4 literal only (PDC has no IPv6 stack) |
 | `zmq-pub` | none | Publication endpoint; repeat for multiple endpoints |
 | `no-zmq` | false | Overrides both interfaces |
 | `restricted-zmq-rpc` | false | Restricts ZMQ RPC to the read-only methods below |
@@ -77,8 +77,8 @@ build/src/simplewallet --wallet-file my.wallet \
 An existing HTTP-style daemon address can still supply the host; in ZMQ mode
 the default RPC endpoint is then `tcp://<host>:19112`, not the HTTP port.
 `--daemon-zmq-rpc tcp://host:port` overrides that RPC endpoint explicitly.
-`--daemon-zmq-pub` independently overrides the PUB endpoint. IPv6 endpoints use
-brackets, for example `tcp://[::1]:19112`. Only TCP ZMQ endpoints are supported.
+`--daemon-zmq-pub` independently overrides the PUB endpoint. Only IPv4/hostname
+TCP ZMQ endpoints are supported (IPv6 is not implemented in PDC).
 
 To explicitly use the previous HTTP data transport:
 

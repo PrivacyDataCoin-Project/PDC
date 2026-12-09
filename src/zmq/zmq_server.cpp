@@ -28,22 +28,13 @@ namespace
 
   using socket_ptr = std::unique_ptr<void, socket_deleter>;
 
-  bool endpoint_needs_ipv6(const std::string& endpoint)
-  {
-    // Enable dual-stack only for explicit IPv6 / wildcard forms. Forcing
-    // ZMQ_IPV6 on tcp://127.0.0.1:* rewrites LAST_ENDPOINT to
-    // tcp://[::ffff:127.0.0.1]:port and breaks IPv4 clients on macOS.
-    return endpoint.find("://[") != std::string::npos
-        || endpoint.find("://::") != std::string::npos
-        || endpoint.find("://*") != std::string::npos;
-  }
-
-  socket_ptr make_socket(void* context, int type, bool enable_ipv6)
+  socket_ptr make_socket(void* context, int type)
   {
     socket_ptr socket(zmq_socket(context, type));
     if (!socket)
       throw std::runtime_error(std::string("zmq_socket: ") + zmq_strerror(zmq_errno()));
-    const int zero = 0, timeout = 100, hwm = 1000, ipv6 = enable_ipv6 ? 1 : 0;
+    // PDC networking is IPv4-only (epee resolves tcp::v4()); keep ZMQ aligned.
+    const int zero = 0, timeout = 100, hwm = 1000, ipv6 = 0;
     const int64_t max_size = currency::zmq_server::max_message_size;
     check(zmq_setsockopt(socket.get(), ZMQ_LINGER, &zero, sizeof(zero)), "ZMQ_LINGER");
     check(zmq_setsockopt(socket.get(), ZMQ_SNDTIMEO, &timeout, sizeof(timeout)), "ZMQ_SNDTIMEO");
@@ -149,15 +140,12 @@ namespace currency
       m_rpc_endpoint.clear();
       if (!rpc_endpoint.empty())
       {
-        rep = make_socket(context.get(), ZMQ_REP, endpoint_needs_ipv6(rpc_endpoint));
+        rep = make_socket(context.get(), ZMQ_REP);
         m_rpc_endpoint = bind_endpoint(rep.get(), rpc_endpoint);
       }
       if (!pub_endpoints.empty())
       {
-        bool pub_ipv6 = false;
-        for (const auto& endpoint : pub_endpoints)
-          pub_ipv6 = pub_ipv6 || endpoint_needs_ipv6(endpoint);
-        pub = make_socket(context.get(), ZMQ_PUB, pub_ipv6);
+        pub = make_socket(context.get(), ZMQ_PUB);
         for (const auto& endpoint : pub_endpoints)
           m_pub_endpoints.push_back(bind_endpoint(pub.get(), endpoint));
       }
