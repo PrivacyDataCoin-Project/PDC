@@ -426,11 +426,15 @@ jobs:
             throw "pdcd.exe is not a x64 PE binary"
           }
 
-          $pdcdHelp = & (Join-Path $releaseDir 'pdcd.exe') --help 2>&1 | Out-String
-          if ($pdcdHelp -notmatch '--zmq-rpc-bind-port') {
+          # pdcd --help returns EXIT_FAILURE after printing options; capture output
+          # via cmd so the exit code does not abort the step.
+          $pdcdPath = Join-Path $releaseDir 'pdcd.exe'
+          $helpFile = Join-Path $env:RUNNER_TEMP 'pdcd-help.txt'
+          cmd /c "`"$pdcdPath`" --help > `"$helpFile`" 2>&1"
+          if (-not (Select-String -LiteralPath $helpFile -SimpleMatch -Pattern 'zmq-rpc-bind-port' -Quiet)) {
             throw 'pdcd.exe was built without ZeroMQ RPC options'
           }
-          $pdcdDeps = (& dumpbin.exe /dependents (Join-Path $releaseDir 'pdcd.exe')) -join "`n"
+          $pdcdDeps = (& dumpbin.exe /dependents $pdcdPath) -join "`n"
           if ($pdcdDeps -match '(?i)libzmq') {
             throw 'pdcd.exe must link libzmq statically, not a shared libzmq DLL'
           }

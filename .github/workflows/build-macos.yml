@@ -175,7 +175,8 @@ jobs:
           ./pdcd --version
           ./simplewallet --version
           ./connectivity_tool --version
-          if ! ./pdcd --help | grep -F -- '--zmq-rpc-bind-port' >/dev/null; then
+          # pdcd --help returns EXIT_FAILURE after printing options; use strings.
+          if ! strings ./pdcd | grep -F -- 'zmq-rpc-bind-port' >/dev/null; then
             echo '::error::pdcd was built without ZeroMQ RPC options'
             exit 1
           fi

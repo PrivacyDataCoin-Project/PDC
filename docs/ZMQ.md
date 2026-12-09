@@ -16,7 +16,8 @@ cmake -S . -B build -DENABLE_ZMQ=ON # plus your normal PDC build options
 cmake --build build --target daemon simplewallet
 ```
 
-`ENABLE_ZMQ` defaults to `OFF`; disabled builds and mobile dependencies
+`ENABLE_ZMQ` defaults to `OFF` for local configures; release CI passes
+`-DENABLE_ZMQ=ON` and links static `libzmq` from this submodule. Disabled builds and mobile dependencies
 are unchanged. A ZMQ-enabled daemon does not require ZMQ support in simplewallet.
 CMake builds and links the vendored static library on all supported desktop
 platforms. No system libzmq, cppzmq, pkg-config, or libsodium installation is

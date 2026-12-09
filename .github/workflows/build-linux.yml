@@ -258,7 +258,9 @@ jobs:
           "$BUILD_DIR/src/connectivity_tool" --version
 
           # Release CLI must ship static libzmq (ENABLE_ZMQ=ON -> libzmq-static).
-          if ! "$BUILD_DIR/src/pdcd" --help | grep -F -- '--zmq-rpc-bind-port' >/dev/null; then
+          # pdcd --help returns EXIT_FAILURE after printing options; with pipefail a
+          # pipeline would look like a failed grep. Prefer strings on the binary.
+          if ! strings "$BUILD_DIR/src/pdcd" | grep -F -- 'zmq-rpc-bind-port' >/dev/null; then
             echo '::error::pdcd was built without ZeroMQ RPC options'
             exit 1
           fi
