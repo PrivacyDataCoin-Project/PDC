@@ -150,11 +150,12 @@ namespace
             socket.reset(zmq_socket(context.get(), ZMQ_REQ));
             if (!socket)
               throw std::runtime_error(zmq_strerror(zmq_errno()));
-            const int zero = 0, one = 1;
+            const int zero = 0, one = 1, ipv6 = 0;
             const int64_t max_size = max_response_size;
             check(zmq_setsockopt(socket.get(), ZMQ_LINGER, &zero, sizeof(zero)), "ZMQ_LINGER");
             check(zmq_setsockopt(socket.get(), ZMQ_IMMEDIATE, &one, sizeof(one)), "ZMQ_IMMEDIATE");
-            check(zmq_setsockopt(socket.get(), ZMQ_IPV6, &one, sizeof(one)), "ZMQ_IPV6");
+            // PDC networking is IPv4-only; do not enable ZMQ dual-stack.
+            check(zmq_setsockopt(socket.get(), ZMQ_IPV6, &ipv6, sizeof(ipv6)), "ZMQ_IPV6");
             check(zmq_setsockopt(socket.get(), ZMQ_MAXMSGSIZE, &max_size, sizeof(max_size)), "ZMQ_MAXMSGSIZE");
             check(zmq_connect(socket.get(), m_endpoint.c_str()), "zmq_connect");
           }

@@ -17,11 +17,12 @@ namespace
 {
   void validate_endpoint(const std::string& endpoint)
   {
-    static const std::regex pattern(R"(^tcp://(\[[^\]\s/]+\]|[^:/\s*]+):([0-9]{1,5})$)");
+    // IPv4 / hostname only — PDC has no IPv6 networking stack.
+    static const std::regex pattern(R"(^tcp://([^:/\s*\[\]]+):([0-9]{1,5})$)");
     std::smatch match;
     if (!std::regex_match(endpoint, match, pattern) ||
         std::stoul(match[2]) == 0 || std::stoul(match[2]) > 65535)
-      throw std::invalid_argument("Invalid --daemon-zmq-pub: expected tcp://host:port (1-65535)");
+      throw std::invalid_argument("Invalid --daemon-zmq-pub: expected tcp://host:port (IPv4/hostname, 1-65535)");
   }
 
 #ifdef ENABLE_ZMQ
@@ -80,10 +81,10 @@ namespace tools
       return explicit_endpoint;
     }
     static const std::regex address_pattern(
-      R"(^(?:(?:https?|tcp)://)?(\[[^\]\s/]+\]|[^:/?#@\s]+)(?::[0-9]+)?(?:[/?#].*)?$)");
+      R"(^(?:(?:https?|tcp)://)?([^:/?#@\s\[\]]+)(?::[0-9]+)?(?:[/?#].*)?$)");
     std::smatch match;
     if (!std::regex_match(daemon_address, match, address_pattern))
-      throw std::invalid_argument("Cannot determine daemon ZMQ host; specify --daemon-zmq-pub");
+      throw std::invalid_argument("Cannot determine daemon ZMQ host; specify --daemon-zmq-pub (IPv4/hostname only)");
     const std::string endpoint = "tcp://" + match[1].str() + ":" + std::to_string(default_port);
     validate_endpoint(endpoint);
     return endpoint;
@@ -141,12 +142,8 @@ namespace tools
       if (!context)
         throw std::runtime_error(zmq_strerror(zmq_errno()));
       auto sub = make_socket(context.get(), ZMQ_SUB);
-      // Match zmq_server: only enable dual-stack for explicit IPv6/wildcard forms.
-      // Unconditional ZMQ_IPV6 makes tcp://localhost prefer ::1 while daemons
-      // typically bind IPv4 127.0.0.1, so subscriptions never arrive on macOS.
-      const bool want_ipv6 = endpoint.find("://[") != std::string::npos
-          || endpoint.find("://::") != std::string::npos;
-      const int ipv6 = want_ipv6 ? 1 : 0, hwm = 1000, heartbeat = 1000, timeout = 3000;
+      // PDC is IPv4-only; keep ZMQ dual-stack disabled.
+      const int ipv6 = 0, hwm = 1000, heartbeat = 1000, timeout = 3000;
       const int64_t max_size = 16 * 1024 * 1024;
       check(zmq_setsockopt(sub.get(), ZMQ_IPV6, &ipv6, sizeof(ipv6)), "ZMQ_IPV6");
       check(zmq_setsockopt(sub.get(), ZMQ_RCVHWM, &hwm, sizeof(hwm)), "ZMQ_RCVHWM");

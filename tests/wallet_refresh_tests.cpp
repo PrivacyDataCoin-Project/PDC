@@ -24,12 +24,14 @@ TEST(wallet_refresh, selects_daemon_host_and_validates_overrides)
   EXPECT_EQ("tcp://localhost:19113", refresh::endpoint_for_daemon("http://localhost:11211"));
   EXPECT_EQ("tcp://192.0.2.10:19113", refresh::endpoint_for_daemon("192.0.2.10:11211"));
   EXPECT_EQ("tcp://node.example:19113", refresh::endpoint_for_daemon("https://node.example/rpc"));
-  EXPECT_EQ("tcp://[::1]:19113", refresh::endpoint_for_daemon("http://[::1]:11211"));
   EXPECT_EQ("tcp://node.example:19113", refresh::endpoint_for_daemon("tcp://node.example:19112"));
   EXPECT_EQ("tcp://node.example:19112", refresh::endpoint_for_daemon("http://node.example", "", 19112));
   EXPECT_EQ("tcp://other.example:12345",
     refresh::endpoint_for_daemon("http://localhost", "tcp://other.example:12345"));
   EXPECT_THROW(refresh::endpoint_for_daemon("http://"), std::invalid_argument);
+  // PDC has no IPv6 stack — bracketed / IPv6 hosts are rejected.
+  EXPECT_THROW(refresh::endpoint_for_daemon("http://[::1]:11211"), std::invalid_argument);
+  EXPECT_THROW(refresh::endpoint_for_daemon("http://localhost", "tcp://[::1]:19113"), std::invalid_argument);
   for (const auto& endpoint : {"tcp://localhost:0", "tcp://localhost:65536",
       "tcp://*:19113", "tcp://localhost", "http://localhost:19113"})
     EXPECT_THROW(refresh::endpoint_for_daemon("http://localhost", endpoint), std::invalid_argument);

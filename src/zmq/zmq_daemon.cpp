@@ -94,17 +94,21 @@ namespace currency
       boost::system::error_code error;
       auto address = boost::asio::ip::make_address(ip, error);
       if (error)
-        throw std::invalid_argument("Invalid --zmq-rpc-bind-ip; expected an IP literal");
+        throw std::invalid_argument("Invalid --zmq-rpc-bind-ip; expected an IPv4 literal");
+      if (address.is_v6())
+        throw std::invalid_argument("IPv6 is not supported; use an IPv4 --zmq-rpc-bind-ip");
       if (!address.is_loopback() && !command_line::get_arg(vm, arg_external))
         throw std::invalid_argument("External ZMQ RPC requires --confirm-zmq-rpc-external-bind; use a trusted network or SSH tunnel");
       if (!address.is_loopback())
         LOG_PRINT_L0("WARNING: ZMQ RPC has no encryption or authentication; do not expose it to untrusted clients");
-      endpoint = "tcp://" + (address.is_v6() ? "[" + ip + "]" : ip) + ":" + std::to_string(port);
+      endpoint = "tcp://" + ip + ":" + std::to_string(port);
     }
     for (const auto& pub : endpoints)
     {
       if (pub.empty() || pub.find('\0') != std::string::npos)
         throw std::invalid_argument("Invalid --zmq-pub endpoint");
+      if (pub.find("://[") != std::string::npos || pub.find("://::") != std::string::npos)
+        throw std::invalid_argument("IPv6 is not supported in --zmq-pub; use an IPv4/hostname TCP endpoint");
       LOG_PRINT_L0("WARNING: ZMQ PUB exposes public chain/mempool events without encryption or authentication: " << pub);
     }
 
