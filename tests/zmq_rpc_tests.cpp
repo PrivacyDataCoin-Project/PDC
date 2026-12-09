@@ -582,12 +582,53 @@ TEST_F(zmq_rpc, wallet_stop_cancels_pending_zmq_request)
   EXPECT_FALSE(call.get());
 }
 
+namespace
+{
+  bool wait_for_subscriber(currency::zmq_server& server, void* sub)
+  {
+    for (unsigned attempt = 0; attempt < 30; ++attempt)
+    {
+      if (!server.publish("ready:{}"))
+        return false;
+      zmq_pollitem_t item{sub, 0, ZMQ_POLLIN, 0};
+      if (zmq_poll(&item, 1, 50) < 0)
+        return false;
+      if (item.revents)
+      {
+        EXPECT_EQ("ready:{}", receive_frame(sub));
+        while (true)
+        {
+          zmq_pollitem_t drain{sub, 0, ZMQ_POLLIN, 0};
+          if (zmq_poll(&drain, 1, 50) < 0 || !drain.revents)
+            break;
+          receive_frame(sub);
+        }
+        return true;
+      }
+    }
+    return false;
+  }
+
+  std::string expect_pub_event(void* sub, const std::string& topic, bool array)
+  {
+    const auto frame = receive_frame(sub);
+    EXPECT_EQ(topic + ":", frame.substr(0, topic.size() + 1));
+    const auto json = frame.substr(topic.size() + 1);
+    EXPECT_FALSE(json.empty());
+    EXPECT_EQ(array ? '[' : '{', json.front());
+    picojson::value parsed;
+    EXPECT_EQ(std::string(), picojson::parse(parsed, json)) << topic << ": " << json;
+    EXPECT_TRUE(array ? parsed.is<picojson::array>() : parsed.is<picojson::object>()) << topic;
+    return json;
+  }
+}
+
 TEST_F(zmq_rpc, native_chain_pool_and_mining_notifications_over_pub)
 {
   initialize_core();
   ASSERT_TRUE(initialized);
   std::atomic<unsigned> failures{0};
-  auto server = currency::start_zmq(options({"--zmq-pub", "tcp://127.0.0.1:*"}),
+  auto server = currency::start_zmq(options({"--zmq-pub", "tcp://127.0.0.1:*", "--zmq-pub-full"}),
     core, rpc, [&] { ++failures; });
   ASSERT_TRUE(server != nullptr);
   std::unique_ptr<void, zmq_context_deleter> context(zmq_ctx_new());
@@ -599,53 +640,20 @@ TEST_F(zmq_rpc, native_chain_pool_and_mining_notifications_over_pub)
   ASSERT_EQ(0, zmq_setsockopt(sub.get(), ZMQ_LINGER, &linger, sizeof(linger)));
   ASSERT_EQ(0, zmq_setsockopt(sub.get(), ZMQ_SUBSCRIBE, "", 0));
   ASSERT_EQ(0, zmq_connect(sub.get(), server->pub_endpoints().front().c_str()));
-  bool connected = false;
-  for (unsigned attempt = 0; attempt < 30 && !connected; ++attempt)
-  {
-    ASSERT_TRUE(server->publish("ready:{}"));
-    zmq_pollitem_t item{sub.get(), 0, ZMQ_POLLIN, 0};
-    ASSERT_GE(zmq_poll(&item, 1, 50), 0);
-    if (item.revents)
-    {
-      EXPECT_EQ("ready:{}", receive_frame(sub.get()));
-      connected = true;
-    }
-  }
-  ASSERT_TRUE(connected);
-  while (true)
-  {
-    zmq_pollitem_t item{sub.get(), 0, ZMQ_POLLIN, 0};
-    ASSERT_GE(zmq_poll(&item, 1, 50), 0);
-    if (!item.revents)
-      break;
-    receive_frame(sub.get());
-  }
-
-  auto expect_event = [&](const std::string& topic, bool array)
-  {
-    const auto frame = receive_frame(sub.get());
-    EXPECT_EQ(topic + ":", frame.substr(0, topic.size() + 1));
-    const auto json = frame.substr(topic.size() + 1);
-    EXPECT_FALSE(json.empty());
-    EXPECT_EQ(array ? '[' : '{', json.front());
-    picojson::value parsed;
-    EXPECT_EQ(std::string(), picojson::parse(parsed, json)) << topic << ": " << json;
-    EXPECT_TRUE(array ? parsed.is<picojson::array>() : parsed.is<picojson::object>()) << topic;
-    return json;
-  };
+  ASSERT_TRUE(wait_for_subscriber(*server, sub.get()));
 
   currency::block genesis{};
   ASSERT_TRUE(core.get_blockchain_storage().get_top_block(genesis));
   ASSERT_TRUE(core.set_genesis_block(genesis));
-  const auto chain_json = expect_event("json-minimal-chain_main", false);
+  const auto chain_json = expect_pub_event(sub.get(), "json-minimal-chain_main", false);
   EXPECT_NE(std::string::npos, chain_json.find("\"first_height\":0"));
   EXPECT_NE(std::string::npos, chain_json.find(epee::string_tools::pod_to_hex(currency::get_block_hash(genesis))));
-  const auto full_chain = expect_event("json-full-chain_main", true);
+  const auto full_chain = expect_pub_event(sub.get(), "json-full-chain_main", true);
   currency::block decoded_block{};
   ASSERT_TRUE(currency::parse_and_validate_block_from_blob(
     notification_blob(full_chain, currency::get_block_hash(genesis)), decoded_block));
   EXPECT_EQ(genesis, decoded_block);
-  const auto miner_json = expect_event("json-full-miner_data", false);
+  const auto miner_json = expect_pub_event(sub.get(), "json-full-miner_data", false);
   EXPECT_NE(std::string::npos, miner_json.find("\"height\":1"));
   EXPECT_NE(std::string::npos, miner_json.find("\"pos_difficulty\":"));
 
@@ -653,12 +661,96 @@ TEST_F(zmq_rpc, native_chain_pool_and_mining_notifications_over_pub)
   const auto id = currency::get_transaction_hash(genesis.miner_tx);
   ASSERT_TRUE(pool.do_insert_transaction(genesis.miner_tx, id, currency::get_object_blobsize(genesis.miner_tx),
     false, 123, currency::null_hash, 0));
-  const auto pool_json = expect_event("json-minimal-txpool_add", true);
+  const auto pool_json = expect_pub_event(sub.get(), "json-minimal-txpool_add", true);
   EXPECT_NE(std::string::npos, pool_json.find("\"fee\":123"));
-  const auto full_pool = expect_event("json-full-txpool_add", true);
+  const auto full_pool = expect_pub_event(sub.get(), "json-full-txpool_add", true);
   currency::transaction decoded_tx{};
   ASSERT_TRUE(currency::parse_and_validate_tx_from_blob(notification_blob(full_pool, id), decoded_tx));
   EXPECT_EQ(genesis.miner_tx, decoded_tx);
   server->stop();
+  EXPECT_EQ(0u, failures);
+}
+
+TEST_F(zmq_rpc, pub_defaults_to_minimal_topics_without_full_flag)
+{
+  initialize_core();
+  ASSERT_TRUE(initialized);
+  std::atomic<unsigned> failures{0};
+  auto server = currency::start_zmq(options({"--zmq-pub", "tcp://127.0.0.1:*"}),
+    core, rpc, [&] { ++failures; });
+  ASSERT_TRUE(server != nullptr);
+  std::unique_ptr<void, zmq_context_deleter> context(zmq_ctx_new());
+  std::unique_ptr<void, zmq_socket_deleter> sub(zmq_socket(context.get(), ZMQ_SUB));
+  const int timeout = 1000, linger = 0;
+  ASSERT_EQ(0, zmq_setsockopt(sub.get(), ZMQ_RCVTIMEO, &timeout, sizeof(timeout)));
+  ASSERT_EQ(0, zmq_setsockopt(sub.get(), ZMQ_LINGER, &linger, sizeof(linger)));
+  ASSERT_EQ(0, zmq_setsockopt(sub.get(), ZMQ_SUBSCRIBE, "", 0));
+  ASSERT_EQ(0, zmq_connect(sub.get(), server->pub_endpoints().front().c_str()));
+  ASSERT_TRUE(wait_for_subscriber(*server, sub.get()));
+
+  currency::block genesis{};
+  ASSERT_TRUE(core.get_blockchain_storage().get_top_block(genesis));
+  ASSERT_TRUE(core.set_genesis_block(genesis));
+  const auto chain_json = expect_pub_event(sub.get(), "json-minimal-chain_main", false);
+  EXPECT_NE(std::string::npos, chain_json.find("\"first_height\":0"));
+
+  auto& pool = core.get_tx_pool();
+  const auto id = currency::get_transaction_hash(genesis.miner_tx);
+  ASSERT_TRUE(pool.do_insert_transaction(genesis.miner_tx, id, currency::get_object_blobsize(genesis.miner_tx),
+    false, 123, currency::null_hash, 0));
+  const auto pool_json = expect_pub_event(sub.get(), "json-minimal-txpool_add", true);
+  EXPECT_NE(std::string::npos, pool_json.find("\"fee\":123"));
+
+  // No full topics follow: the next frame must not be a json-full-* event.
+  zmq_pollitem_t item{sub.get(), 0, ZMQ_POLLIN, 0};
+  ASSERT_GE(zmq_poll(&item, 1, 200), 0);
+  EXPECT_EQ(0, item.revents);
+  server->stop();
+  EXPECT_EQ(0u, failures);
+}
+
+TEST_F(zmq_rpc, pub_queue_keeps_pool_before_chain_order)
+{
+  std::atomic<unsigned> failures{0};
+  std::promise<void> entered, release;
+  auto entered_future = entered.get_future();
+  auto release_future = release.get_future();
+  currency::zmq_server server([&](const std::string&)
+  {
+    entered.set_value();
+    release_future.wait();
+    return "{}";
+  }, [&](const std::string&) { ++failures; });
+  server.start("tcp://127.0.0.1:*", {"tcp://127.0.0.1:*"});
+  std::unique_ptr<void, zmq_context_deleter> context(zmq_ctx_new());
+  std::unique_ptr<void, zmq_socket_deleter> req(zmq_socket(context.get(), ZMQ_REQ));
+  std::unique_ptr<void, zmq_socket_deleter> sub(zmq_socket(context.get(), ZMQ_SUB));
+  const int timeout = 2000, linger = 0;
+  ASSERT_EQ(0, zmq_setsockopt(req.get(), ZMQ_RCVTIMEO, &timeout, sizeof(timeout)));
+  ASSERT_EQ(0, zmq_setsockopt(req.get(), ZMQ_SNDTIMEO, &timeout, sizeof(timeout)));
+  ASSERT_EQ(0, zmq_setsockopt(req.get(), ZMQ_LINGER, &linger, sizeof(linger)));
+  ASSERT_EQ(0, zmq_setsockopt(sub.get(), ZMQ_RCVTIMEO, &timeout, sizeof(timeout)));
+  ASSERT_EQ(0, zmq_setsockopt(sub.get(), ZMQ_LINGER, &linger, sizeof(linger)));
+  ASSERT_EQ(0, zmq_setsockopt(sub.get(), ZMQ_SUBSCRIBE, "", 0));
+  ASSERT_EQ(0, zmq_connect(req.get(), server.rpc_endpoint().c_str()));
+  ASSERT_EQ(0, zmq_connect(sub.get(), server.pub_endpoints().front().c_str()));
+  ASSERT_TRUE(wait_for_subscriber(server, sub.get()));
+
+  // Hold the ZMQ worker in RPC so deferred pool/chain items stay queued in order.
+  ASSERT_EQ(2, zmq_send(req.get(), "{}", 2, 0));
+  ASSERT_EQ(std::future_status::ready, entered_future.wait_for(std::chrono::seconds(2)));
+  ASSERT_TRUE(server.publish_deferred(8, [] {
+    return std::vector<std::string>{"json-minimal-txpool_add:[]", "json-full-txpool_add:[]"};
+  }));
+  ASSERT_TRUE(server.publish_deferred(8, [] {
+    return std::vector<std::string>{"json-minimal-chain_main:{}", "json-full-chain_main:[]"};
+  }));
+  release.set_value();
+  EXPECT_EQ("{}", receive_frame(req.get()));
+  EXPECT_EQ("json-minimal-txpool_add:[]", receive_frame(sub.get()));
+  EXPECT_EQ("json-full-txpool_add:[]", receive_frame(sub.get()));
+  EXPECT_EQ("json-minimal-chain_main:{}", receive_frame(sub.get()));
+  EXPECT_EQ("json-full-chain_main:[]", receive_frame(sub.get()));
+  server.stop();
   EXPECT_EQ(0u, failures);
 }

@@ -32,6 +32,8 @@ alongside the other dependencies.
 ```sh
 build/src/pdcd --zmq-rpc-bind-port 19112 \
   --zmq-pub tcp://127.0.0.1:19113
+# optional: also emit json-full-* hex payloads
+# build/src/pdcd ... --zmq-pub-full
 ```
 
 Options are also accepted in the daemon configuration file, without the `--`:
@@ -41,6 +43,7 @@ Options are also accepted in the daemon configuration file, without the `--`:
 | `zmq-rpc-bind-port` | `0` | RPC TCP port; zero disables request/reply |
 | `zmq-rpc-bind-ip` | `127.0.0.1` | IPv4 literal only. IPv6, including `::1` and `fe80::`, is rejected |
 | `zmq-pub` | none | Publication endpoint; repeat for multiple endpoints. IPv6 endpoints are rejected |
+| `zmq-pub-full` | false | Also publish `json-full-*` (hex blobs and `miner_data`). Default is minimal topics only |
 | `no-zmq` | false | Overrides both interfaces |
 | `restricted-zmq-rpc` | false on loopback; forced on any non-loopback bind | Restricts ZMQ RPC to the read-only methods below |
 | `confirm-zmq-rpc-external-bind` | false | Required to bind RPC outside loopback. Restricted mode is still forced |
@@ -243,13 +246,13 @@ topic-name:JSON
 There is no multipart topic frame, NUL terminator, or Bitcoin-style sequence
 frame. Split on the **first** colon. All hashes are lowercase hexadecimal.
 
-| Topic | PDC JSON payload |
-|---|---|
-| `json-minimal-chain_main` | `{"first_height":123,"first_prev_id":"<hash>","ids":["<hash>"]}` |
-| `json-full-chain_main` | Array of `{"id":"<block hash>","blob":"<canonical PDC block hex>"}` |
-| `json-minimal-txpool_add` | Array of `{"id":"<hash>","blob_size":1234,"fee":1000000000}` |
-| `json-full-txpool_add` | Array of `{"id":"<transaction hash>","blob":"<canonical PDC transaction hex>"}` |
-| `json-full-miner_data` | `{"height":124,"prev_id":"<hash>","pow_difficulty":"123","pos_difficulty":"456"}` |
+| Topic | When | PDC JSON payload |
+|---|---|---|
+| `json-minimal-chain_main` | always with `--zmq-pub` | `{"first_height":123,"first_prev_id":"<hash>","ids":["<hash>"]}` |
+| `json-minimal-txpool_add` | always with `--zmq-pub` | Array of `{"id":"<hash>","blob_size":1234,"fee":1000000000}` |
+| `json-full-chain_main` | only with `--zmq-pub-full` | Array of `{"id":"<block hash>","blob":"<canonical PDC block hex>"}` |
+| `json-full-txpool_add` | only with `--zmq-pub-full` | Array of `{"id":"<transaction hash>","blob":"<canonical PDC transaction hex>"}` |
+| `json-full-miner_data` | only with `--zmq-pub-full` | `{"height":124,"prev_id":"<hash>","pow_difficulty":"123","pos_difficulty":"456"}` |
 
 `chain_main` is published after successful database commit, for new main-chain
 blocks only. A successful reorganization reports the replacement blocks in
@@ -285,10 +288,17 @@ to trigger RPC refreshes, but must retain catch-up/recovery logic.
 Do not assume a total ordering between concurrently processed chain and pool
 events.
 
-One worker owns all ZMQ sockets. Core callbacks only copy the committed blocks
-(and the difficulty snapshot) or the pool transaction under the caller's lock.
-Canonical blobs and hex are built on the ZMQ thread, so enabling PUB does not
-serialize every block while the pool lock is held during initial sync.
+One worker owns all ZMQ sockets. Core callbacks only enqueue a snapshot under
+the caller's lock: for the pool, id/fee/size (and the transaction object only
+when `--zmq-pub-full` is set); for the chain, the committed blocks (and next
+difficulties only when full topics are enabled). Every PUB frame for an event
+is built **once** on the ZMQ thread. The application queue is strictly FIFO, so
+a mempool notify that runs before a later chain notify keeps pool-then-chain
+order (same rule clients use in Monero). By default only `json-minimal-*`
+topics are published; `--zmq-pub-full` adds `json-full-chain_main`,
+`json-full-txpool_add`, and `json-full-miner_data` without changing their wire
+shape. Enabling PUB therefore does not hex-encode every block under the pool
+lock during initial sync unless full topics are requested.
 The application queue is limited to 32 MiB, individual
 notifications/incoming request frames to 16 MiB, and socket high-water marks to
 1,000 messages.
