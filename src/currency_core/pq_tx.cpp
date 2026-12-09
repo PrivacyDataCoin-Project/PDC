@@ -77,6 +77,31 @@ namespace currency
       referenced_out.slh_pk, in.slh_sig);
   }
 
+  bool verify_txin_pq_slh_only(const txin_pq& in,
+                               const tx_out_pq& referenced_out,
+                               const crypto::hash& pq_tx_digest) noexcept
+  {
+    if (in.amount != referenced_out.amount)
+      return false;
+    if (make_pq_out_script_root(referenced_out.classical_pk, referenced_out.slh_pk) != referenced_out.script_root)
+      return false;
+
+    return crypto::verify_slh_dsa_signature_ex(
+      &pq_tx_digest, sizeof(pq_tx_digest),
+      crypto::SLH_DSA_DOMAIN_TX_V3, sizeof(crypto::SLH_DSA_DOMAIN_TX_V3),
+      referenced_out.slh_pk, in.slh_sig);
+  }
+
+  bool verify_txin_pq(const txin_pq& in,
+                      const tx_out_pq& referenced_out,
+                      const crypto::hash& pq_tx_digest,
+                      bool hf10_tripwire_active) noexcept
+  {
+    if (hf10_tripwire_active)
+      return verify_txin_pq_slh_only(in, referenced_out, pq_tx_digest);
+    return verify_txin_pq_hybrid(in, referenced_out, pq_tx_digest);
+  }
+
   bool sign_txin_pq_hybrid(txin_pq& in,
                            const tx_out_pq& referenced_out,
                            const crypto::hash& pq_tx_digest,
@@ -91,6 +116,21 @@ namespace currency
           slh_sk, in.slh_sig, nullptr, false))
       return false;
     return verify_txin_pq_hybrid(in, referenced_out, pq_tx_digest);
+  }
+
+  bool sign_txin_pq_slh_only(txin_pq& in,
+                             const tx_out_pq& referenced_out,
+                             const crypto::hash& pq_tx_digest,
+                             const crypto::slh_dsa_secret_key& slh_sk) noexcept
+  {
+    in.amount = referenced_out.amount;
+    std::memset(&in.classical_sig, 0, sizeof(in.classical_sig));
+    if (!crypto::generate_slh_dsa_signature_ex(
+          &pq_tx_digest, sizeof(pq_tx_digest),
+          crypto::SLH_DSA_DOMAIN_TX_V3, sizeof(crypto::SLH_DSA_DOMAIN_TX_V3),
+          slh_sk, in.slh_sig, nullptr, false))
+      return false;
+    return verify_txin_pq_slh_only(in, referenced_out, pq_tx_digest);
   }
 
   bool derive_slh_seed_from_spend_seed(const crypto::secret_key& spend_seed,
@@ -151,6 +191,27 @@ namespace currency
       if (in.type() == typeid(txin_pq))
         ++n;
     return n * CURRENCY_PQ_SLH_FEE_PER_INPUT;
+  }
+
+  bool tx_all_outs_are_pq(const transaction& tx) noexcept
+  {
+    if (tx.vout.empty())
+      return false;
+    for (const auto& out : tx.vout)
+      if (out.type() != typeid(tx_out_pq))
+        return false;
+    return true;
+  }
+
+  bool tx_has_legacy_user_input(const transaction& tx) noexcept
+  {
+    for (const auto& in : tx.vin)
+    {
+      if (in.type() == typeid(txin_gen) || in.type() == typeid(txin_pq))
+        continue;
+      return true;
+    }
+    return false;
   }
 
   crypto::hash get_pq_network_id_hash() noexcept

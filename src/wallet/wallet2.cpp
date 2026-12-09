@@ -3469,11 +3469,68 @@ bool wallet2::fill_own_pq_out(currency::tx_out_pq& out, uint64_t amount) const
   return currency::fill_tx_out_pq(out, amount, m_account.get_public_address().spend_public_key, m_slh_pk);
 }
 //----------------------------------------------------------------------------------------------------
-bool wallet2::migrate_to_pq(uint64_t amount, currency::tx_out_pq& out)
+bool wallet2::migrate_to_pq(uint64_t amount, currency::transaction& result_tx)
 {
   if (!ensure_pq_keys())
+  {
+    WLT_LOG_ERROR("migrate_to_pq: PQ keys unavailable");
     return false;
-  return fill_own_pq_out(out, amount);
+  }
+  if (amount == 0)
+  {
+    WLT_LOG_ERROR("migrate_to_pq: amount must be > 0");
+    return false;
+  }
+  if (!is_in_hardfork_zone(ZANO_HARDFORK_09_PQ))
+  {
+    WLT_LOG_ERROR("migrate_to_pq: refused — daemon height has not reached HF9");
+    return false;
+  }
+  if (is_in_hardfork_zone(ZANO_HARDFORK_12_PQ_FREEZE))
+  {
+    WLT_LOG_ERROR("migrate_to_pq: refused — HF12 legacy freeze is active; legacy inputs cannot be spent");
+    return false;
+  }
+  if (is_in_hardfork_zone(ZANO_HARDFORK_11_PQ_SUNSET))
+  {
+    WLT_LOG_YELLOW("migrate_to_pq: HF11 sunset active — turnstile-only legacy spends; migrate promptly before HF12", LOG_LEVEL_0);
+  }
+  else
+  {
+    const uint64_t tip = get_blockchain_current_size();
+    const uint64_t hf11 = m_core_runtime_config.hard_forks.get_height_the_hardfork_active_after(ZANO_HARDFORK_11_PQ_SUNSET);
+    if (hf11 != CURRENCY_MAX_BLOCK_NUMBER && tip + 500 >= hf11)
+      WLT_LOG_YELLOW("migrate_to_pq: approaching HF11 hard sunset (height " << hf11 << "); tip≈" << tip, LOG_LEVEL_0);
+  }
+
+  currency::tx_destination_entry de(amount, m_account.get_public_address());
+  de.flags |= currency::tx_destination_entry_flags::tdef_create_pq_out;
+  de.flags |= currency::tx_destination_entry_flags::tdef_explicit_native_asset_id;
+  de.pq_slh_pk = m_slh_pk;
+
+  std::vector<currency::tx_destination_entry> destinations(1, de);
+  std::vector<currency::extra_v> extra;
+  std::vector<currency::attachment_v> attachments;
+  const uint64_t fee = TX_DEFAULT_FEE;
+  try
+  {
+    transfer(destinations, 0, 0, fee, extra, attachments, get_current_split_strategy(),
+      tx_dust_policy(DEFAULT_DUST_THRESHOLD), result_tx, CURRENCY_TO_KEY_OUT_RELAXED, false);
+  }
+  catch (const std::exception& e)
+  {
+    WLT_LOG_ERROR("migrate_to_pq: transfer failed: " << e.what());
+    return false;
+  }
+
+  if (!currency::tx_all_outs_are_pq(result_tx))
+  {
+    WLT_LOG_ERROR("migrate_to_pq: constructed tx is not PQ-only outs (turnstile invariant)");
+    return false;
+  }
+  WLT_LOG_GREEN("migrate_to_pq: broadcast turnstile tx " << get_transaction_hash(result_tx)
+    << " amount=" << print_money_brief(amount) << " fee=" << print_money_brief(fee), LOG_LEVEL_0);
+  return true;
 }
 //----------------------------------------------------------------------------------------------------
 void wallet2::assign_account(const currency::account_base& acc)
@@ -8466,7 +8523,22 @@ void wallet2::prepare_tx_destinations(uint64_t needed_money,
         final_destinations.emplace_back(dst);
     }
     if (found_money > needed_money)
-      final_destinations.emplace_back(found_money - needed_money, m_account.get_public_address(), asset_id); // returning back the change
+    {
+      tx_destination_entry change(found_money - needed_money, m_account.get_public_address(), asset_id); // returning back the change
+      // Propagate PQ turnstile flag + SLH pk so change is also tx_out_pq.
+      for (const auto& dst : dsts)
+      {
+        if (dst.asset_id == asset_id && (dst.flags & currency::tx_destination_entry_flags::tdef_create_pq_out))
+        {
+          change.flags |= currency::tx_destination_entry_flags::tdef_create_pq_out;
+          change.pq_slh_pk = dst.pq_slh_pk;
+          break;
+        }
+      }
+      if ((change.flags & currency::tx_destination_entry_flags::tdef_create_pq_out) && m_pq_keys_ready)
+        change.pq_slh_pk = m_slh_pk;
+      final_destinations.emplace_back(std::move(change));
+    }
   }
   else
   {

@@ -1,6 +1,18 @@
 # Staged migration roadmap
 
-This roadmap is research guidance, not approval to implement or activate a consensus change.
+This roadmap is research guidance, not approval to activate **mainnet** consensus changes. Testnet HF9–HF12 rules are specified in [rfc-full-pq-path.md](rfc-full-pq-path.md) and [rfc-hf9-hybrid-pq-spend.md](rfc-hf9-hybrid-pq-spend.md).
+
+## Consensus track already on `pqc` (testnet-only heights)
+
+| Stage | Role |
+|---|---|
+| HF9 | Hybrid AND PQ spend + PoW final hash |
+| HF10 | Classical tripwire (SLH-only PQ spend) |
+| HF11 | Hard sunset start: PQ-only user outs; turnstile-only legacy spend |
+| HF12 | Legacy inputs forbidden (unmigrated UTXOs frozen) |
+| Phase-2 research | PQ privacy + PQ PoS (gates in full-path RFC; not consensus yet) |
+
+**Locked legacy policy:** hard sunset (not soft forever-spendable).
 
 ## Phase 0 — Cryptographic inventory
 

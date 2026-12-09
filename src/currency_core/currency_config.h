@@ -301,9 +301,15 @@ static_assert(CURRENCY_PUBLIC_INTEG_ADDRESS_BASE58_PREFIX != CURRENCY_PUBLIC_INT
 // HF8: force upgraded nodes before PoS strict sequence limit (h>57000).
 #define ZANO_HARDFORK_08_AFTER_HEIGHT                   50000
 #define ZANO_HARDFORK_08_MIN_BUILD_VER                  15
-// HF9 hybrid PQ spend lane: disabled on mainnet until separate approval.
+// HF9–HF12 PQ path: disabled on mainnet until separate approval.
 #define ZANO_HARDFORK_09_AFTER_HEIGHT                   CURRENCY_MAX_BLOCK_NUMBER
 #define ZANO_HARDFORK_09_MIN_BUILD_VER                  20
+#define ZANO_HARDFORK_10_AFTER_HEIGHT                   CURRENCY_MAX_BLOCK_NUMBER
+#define ZANO_HARDFORK_10_MIN_BUILD_VER                  20
+#define ZANO_HARDFORK_11_AFTER_HEIGHT                   CURRENCY_MAX_BLOCK_NUMBER
+#define ZANO_HARDFORK_11_MIN_BUILD_VER                  20
+#define ZANO_HARDFORK_12_AFTER_HEIGHT                   CURRENCY_MAX_BLOCK_NUMBER
+#define ZANO_HARDFORK_12_MIN_BUILD_VER                  20
 #else
 // Testnet
 #define ZANO_HARDFORK_01_AFTER_HEIGHT                   0
@@ -323,6 +329,15 @@ static_assert(CURRENCY_PUBLIC_INTEG_ADDRESS_BASE58_PREFIX != CURRENCY_PUBLIC_INT
 // HF9 hybrid PQ spend lane + PoW final-hash hardening (testnet).
 #define ZANO_HARDFORK_09_AFTER_HEIGHT                   16000
 #define ZANO_HARDFORK_09_MIN_BUILD_VER                  20
+// HF10 classical tripwire: SLH-only PQ spends.
+#define ZANO_HARDFORK_10_AFTER_HEIGHT                   17000
+#define ZANO_HARDFORK_10_MIN_BUILD_VER                  20
+// HF11 hard sunset start: PQ-only user outs; turnstile-only legacy spend.
+#define ZANO_HARDFORK_11_AFTER_HEIGHT                   18000
+#define ZANO_HARDFORK_11_MIN_BUILD_VER                  20
+// HF12 legacy inputs forbidden on non-coinbase.
+#define ZANO_HARDFORK_12_AFTER_HEIGHT                   20000
+#define ZANO_HARDFORK_12_MIN_BUILD_VER                  20
 #endif
 
 
@@ -336,8 +351,11 @@ static_assert(CURRENCY_PUBLIC_INTEG_ADDRESS_BASE58_PREFIX != CURRENCY_PUBLIC_INT
 #define ZANO_HARDFORK_07                                7
 #define ZANO_HARDFORK_08                                8
 #define ZANO_HARDFORK_09_PQ                             9
-#define ZANO_HARDFORKS_TOTAL                            10
-#define ZANO_ACTIVE_HARDFORKS_TOTAL                     10
+#define ZANO_HARDFORK_10_PQ_TRIPWIRE                    10
+#define ZANO_HARDFORK_11_PQ_SUNSET                      11
+#define ZANO_HARDFORK_12_PQ_FREEZE                      12
+#define ZANO_HARDFORKS_TOTAL                            13
+#define ZANO_ACTIVE_HARDFORKS_TOTAL                     13
 
 
 

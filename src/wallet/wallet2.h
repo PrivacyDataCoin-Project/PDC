@@ -433,9 +433,9 @@ namespace tools
     std::string get_pq_address_str() const;
     // Builds a transparent PQ output locked to this wallet's hybrid keys (turnstile target).
     bool fill_own_pq_out(currency::tx_out_pq& out, uint64_t amount) const;
-    // Marks migrate intent; constructs a destination entry for turnstile to self PQ address.
-    // Full zarcanum→PQ turnstile uses existing transfer path with PQ outs after HF9.
-    bool migrate_to_pq(uint64_t amount, currency::tx_out_pq& out);
+    // HF9+ turnstile: spend unlocked legacy (zarcanum) UTXOs into self-locked tx_out_pq only,
+    // sign via CLSAG/Zarcanum path, and broadcast. Refuses before HF9; warns near HF11/HF12.
+    bool migrate_to_pq(uint64_t amount, currency::transaction& result_tx);
 
     void get_recent_transfers_history(std::vector<wallet_public::wallet_transfer_info>& trs, size_t offset, size_t count, uint64_t& total, uint64_t& last_item_index, bool exclude_mining_txs = false, bool start_from_end = true);
     bool is_defragmentation_transaction(const wallet_public::wallet_transfer_info& wti);

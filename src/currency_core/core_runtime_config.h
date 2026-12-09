@@ -154,7 +154,10 @@ namespace currency
     pc.hard_forks.set_hardfork_height(7, ZANO_HARDFORK_07_AFTER_HEIGHT); pc.min_build_numbers_for_hard_forks[7] = ZANO_HARDFORK_07_MIN_BUILD_VER;
     pc.hard_forks.set_hardfork_height(8, ZANO_HARDFORK_08_AFTER_HEIGHT); pc.min_build_numbers_for_hard_forks[8] = ZANO_HARDFORK_08_MIN_BUILD_VER;
     pc.hard_forks.set_hardfork_height(9, ZANO_HARDFORK_09_AFTER_HEIGHT); pc.min_build_numbers_for_hard_forks[9] = ZANO_HARDFORK_09_MIN_BUILD_VER;
-    static_assert(9 + 1 == ZANO_HARDFORKS_TOTAL);
+    pc.hard_forks.set_hardfork_height(10, ZANO_HARDFORK_10_AFTER_HEIGHT); pc.min_build_numbers_for_hard_forks[10] = ZANO_HARDFORK_10_MIN_BUILD_VER;
+    pc.hard_forks.set_hardfork_height(11, ZANO_HARDFORK_11_AFTER_HEIGHT); pc.min_build_numbers_for_hard_forks[11] = ZANO_HARDFORK_11_MIN_BUILD_VER;
+    pc.hard_forks.set_hardfork_height(12, ZANO_HARDFORK_12_AFTER_HEIGHT); pc.min_build_numbers_for_hard_forks[12] = ZANO_HARDFORK_12_MIN_BUILD_VER;
+    static_assert(12 + 1 == ZANO_HARDFORKS_TOTAL);
 
     pc.get_core_time = &core_runtime_config::_default_core_time_function;
     bool r = epee::string_tools::hex_to_pod(ALIAS_SHORT_NAMES_VALIDATION_PUB_KEY, pc.alias_validation_pubkey);

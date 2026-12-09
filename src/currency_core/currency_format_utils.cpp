@@ -151,6 +151,8 @@ namespace currency
       // no ZC ins -- just make sure there's only native outputs with explicit asset ids
       for(size_t j = 0; j < outs_count; ++j)
       {
+        if (tx.vout[j].type() == typeid(tx_out_pq))
+          continue; // transparent native PQ outs
         CHECK_AND_ASSERT_MES(boost::get<tx_out_zarcanum>(tx.vout[j]).blinded_asset_id == native_coin_asset_id_1div8, false, "output #" << j << " has a non explicitly native asset id");
       }
       return true;
@@ -180,8 +182,14 @@ namespace currency
 
     for(size_t j = 0; j < outs_count; ++j)
     {
-      crypto::point_t blinded_asset_id(boost::get<tx_out_zarcanum>(tx.vout[j]).blinded_asset_id);
-      blinded_asset_id.modify_mul8();
+      crypto::point_t blinded_asset_id;
+      if (tx.vout[j].type() == typeid(tx_out_pq))
+        blinded_asset_id = currency::native_coin_asset_id_pt;
+      else
+      {
+        blinded_asset_id = crypto::point_t(boost::get<tx_out_zarcanum>(tx.vout[j]).blinded_asset_id);
+        blinded_asset_id.modify_mul8();
+      }
 
       // TODO @#@# remove this redundant conversion to pubkey and back
       std::vector<crypto::public_key> ring(pseudo_outs_blinded_asset_ids.size());
@@ -206,22 +214,55 @@ namespace currency
     // TODO @#@# reconsider this check CHECK_AND_ASSERT_MES(gen_context.check_sizes(outs_count), false, "");
     CHECK_AND_ASSERT_MES(outs_count == vouts.size(), false, "");
 
+    // Transparent PQ outs are cleartext amounts — exclude them from ZC range proofs.
+    std::vector<size_t> zc_idxs;
+    zc_idxs.reserve(outs_count);
+    for (size_t i = 0; i < outs_count; ++i)
+    {
+      if (vouts[i].type() == typeid(tx_out_zarcanum))
+        zc_idxs.push_back(i);
+      else
+        CHECK_AND_ASSERT_MES(vouts[i].type() == typeid(tx_out_pq), false, "unexpected out type in range proof");
+    }
+
+    if (zc_idxs.empty())
+    {
+      result = {};
+      return true;
+    }
+
+    crypto::scalar_vec_t amounts;
+    crypto::scalar_vec_t amount_blinding_masks;
+    std::vector<crypto::point_t> amount_commitments;
+    std::vector<crypto::point_t> blinded_asset_ids;
+    amounts.reserve(zc_idxs.size());
+    amount_blinding_masks.reserve(zc_idxs.size());
+    amount_commitments.reserve(zc_idxs.size());
+    blinded_asset_ids.reserve(zc_idxs.size());
+    for (size_t idx : zc_idxs)
+    {
+      amounts.emplace_back(outs_gen_context.amounts[idx]);
+      amount_blinding_masks.emplace_back(outs_gen_context.amount_blinding_masks[idx]);
+      amount_commitments.emplace_back(outs_gen_context.amount_commitments[idx]);
+      blinded_asset_ids.emplace_back(outs_gen_context.blinded_asset_ids[idx]);
+    }
+
     // prepare data for aggregation proof
     std::vector<crypto::point_t> amount_commitments_for_rp_aggregation; // E' = amount * U + y' * G
     crypto::scalar_vec_t y_primes; // y'
-    for (size_t i = 0; i < outs_count; ++i)
+    for (size_t i = 0; i < zc_idxs.size(); ++i)
     {
       crypto::scalar_t y_prime = crypto::scalar_t::random();
-      amount_commitments_for_rp_aggregation.emplace_back(outs_gen_context.amounts[i] * crypto::c_point_U + y_prime * crypto::c_point_G); // E'_j = e_j * U + y'_j * G
+      amount_commitments_for_rp_aggregation.emplace_back(amounts[i] * crypto::c_point_U + y_prime * crypto::c_point_G); // E'_j = e_j * U + y'_j * G
       y_primes.emplace_back(std::move(y_prime));
     }
 
     // aggregation proof
     uint8_t err = 0;
-    bool r = crypto::generate_vector_UG_aggregation_proof(context_hash, outs_gen_context.amounts, outs_gen_context.amount_blinding_masks, y_primes,
-      outs_gen_context.amount_commitments,
+    bool r = crypto::generate_vector_UG_aggregation_proof(context_hash, amounts, amount_blinding_masks, y_primes,
+      amount_commitments,
       amount_commitments_for_rp_aggregation,
-      outs_gen_context.blinded_asset_ids, result.aggregation_proof, &err);
+      blinded_asset_ids, result.aggregation_proof, &err);
     CHECK_AND_ASSERT_MES(r, false, "generate_vector_UG_aggregation_proof failed with error " << (int)err);
 
     // aggregated range proof
@@ -230,7 +271,7 @@ namespace currency
       commitments_1div8[i] = &result.aggregation_proof.amount_commitments_for_rp_aggregation[i];
 
     err = 0;
-    r = crypto::bpp_gen<crypto::bpp_crypto_trait_ZC_out>(outs_gen_context.amounts, y_primes, commitments_1div8, result.bpp, &err);
+    r = crypto::bpp_gen<crypto::bpp_crypto_trait_ZC_out>(amounts, y_primes, commitments_1div8, result.bpp, &err);
     CHECK_AND_ASSERT_MES(r, false, "bpp_gen failed with error " << (int)err);
 
     return true;
@@ -1313,8 +1354,25 @@ namespace currency
   {
     if (tx.version > TRANSACTION_VERSION_PRE_HF4)
     {
+      CHECK_AND_ASSERT_MES(de.addr.size() == 1, false, "zarcanum/PQ multisig not implemented for outs yet");
+
+      // HF9+ turnstile / PQ destination: cleartext tx_out_pq (no ZC commitment).
+      if (de.flags & tx_destination_entry_flags::tdef_create_pq_out)
+      {
+        CHECK_AND_ASSERT_MES(de.is_native_coin(), false, "PQ outs currently support native coin only");
+        const account_public_address& apa = de.addr.front();
+        tx_out_pq op{};
+        CHECK_AND_ASSERT_MES(fill_tx_out_pq(op, de.amount, apa.spend_public_key, de.pq_slh_pk), false, "fill_tx_out_pq failed");
+        tx.vout.push_back(op);
+        // Range-proof / ASP context: treat as explicit native with zero commitment (amount is cleartext).
+        asset_blinding_mask = 0;
+        amount_blinding_mask = 0;
+        blinded_asset_id = currency::native_coin_asset_id_pt;
+        amount_commitment = crypto::c_point_0;
+        return true;
+      }
+
       // create tx_out_zarcanum
-      CHECK_AND_ASSERT_MES(de.addr.size() == 1, false, "zarcanum multisig not implemented for tx_out_zarcanum yet");
       // TODO @#@# implement multisig support
 
       tx_out_zarcanum out = AUTO_VAL_INIT(out);
@@ -2730,9 +2788,11 @@ namespace currency
         gen_context.asset_id_blinding_masks[output_index], gen_context.amount_blinding_masks[output_index],
         gen_context.blinded_asset_ids[output_index], gen_context.amount_commitments[output_index], result, tx_outs_attr);
       CHECK_AND_ASSERT_MES(r, false, "Failed to construct tx out");
-      gen_context.amounts[output_index] = dst_entr.amount;
+      // PQ outs: cleartext amount; keep zero in gen_context.amounts so ZC helpers ignore them.
+      const bool is_pq_out = (dst_entr.flags & tx_destination_entry_flags::tdef_create_pq_out) != 0;
+      gen_context.amounts[output_index] = is_pq_out ? 0 : dst_entr.amount;
       gen_context.asset_ids[output_index] = crypto::point_t(dst_entr.asset_id);
-      gen_context.asset_id_blinding_mask_x_amount_sum += gen_context.asset_id_blinding_masks[output_index] * dst_entr.amount;
+      gen_context.asset_id_blinding_mask_x_amount_sum += gen_context.asset_id_blinding_masks[output_index] * (is_pq_out ? 0 : dst_entr.amount);
       gen_context.amount_blinding_masks_sum += gen_context.amount_blinding_masks[output_index];
       gen_context.amount_commitments_sum += gen_context.amount_commitments[output_index];
       if (dst_entr.is_native_coin())
@@ -2857,11 +2917,24 @@ namespace currency
       CHECK_AND_ASSERT_MES(r, false, "generete_asset_surjection_proof failed");
       tx.proofs.emplace_back(std::move(asp));
 
-      // range proofs
-      currency::zc_outs_range_proof range_proofs{};
-      r = generate_zc_outs_range_proof(tx_prefix_hash, gen_context, tx.vout, range_proofs);
-      CHECK_AND_ASSERT_MES(r, false, "Failed to generate zc_outs_range_proof()");
-      tx.proofs.emplace_back(std::move(range_proofs));
+      // range proofs (skipped when all outs are transparent PQ)
+      {
+        size_t zc_out_count = 0;
+        for (const auto& ov : tx.vout)
+          if (ov.type() == typeid(tx_out_zarcanum))
+            ++zc_out_count;
+        if (zc_out_count > 0)
+        {
+          currency::zc_outs_range_proof range_proofs{};
+          r = generate_zc_outs_range_proof(tx_prefix_hash, gen_context, tx.vout, range_proofs);
+          CHECK_AND_ASSERT_MES(r, false, "Failed to generate zc_outs_range_proof()");
+          tx.proofs.emplace_back(std::move(range_proofs));
+        }
+        else
+        {
+          CHECK_AND_ASSERT_MES(tx_all_outs_are_pq(tx), false, "post-HF4 tx with no zarcanum outs must be PQ-only");
+        }
+      }
 
       // balance proof
       currency::zc_balance_proof balance_proof{};

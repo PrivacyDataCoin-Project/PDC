@@ -27,11 +27,30 @@ namespace currency
                              const tx_out_pq& referenced_out,
                              const crypto::hash& pq_tx_digest) noexcept;
 
+  // HF10+ tripwire: SLH-DSA only (classical signature ignored).
+  bool verify_txin_pq_slh_only(const txin_pq& in,
+                               const tx_out_pq& referenced_out,
+                               const crypto::hash& pq_tx_digest) noexcept;
+
+  // hf10_tripwire_active: false => hybrid AND; true => SLH-only.
+  bool verify_txin_pq(const txin_pq& in,
+                      const tx_out_pq& referenced_out,
+                      const crypto::hash& pq_tx_digest,
+                      bool hf10_tripwire_active) noexcept;
+
   bool sign_txin_pq_hybrid(txin_pq& in,
                            const tx_out_pq& referenced_out,
                            const crypto::hash& pq_tx_digest,
                            const crypto::secret_key& classical_sk,
                            const crypto::slh_dsa_secret_key& slh_sk) noexcept;
+
+  bool sign_txin_pq_slh_only(txin_pq& in,
+                             const tx_out_pq& referenced_out,
+                             const crypto::hash& pq_tx_digest,
+                             const crypto::slh_dsa_secret_key& slh_sk) noexcept;
+
+  bool tx_all_outs_are_pq(const transaction& tx) noexcept;
+  bool tx_has_legacy_user_input(const transaction& tx) noexcept;
 
   // HKDF-SHA256 style expansion via OpenSSL EVP_KDF or HMAC chain fallback.
   bool derive_slh_seed_from_spend_seed(const crypto::secret_key& spend_seed,

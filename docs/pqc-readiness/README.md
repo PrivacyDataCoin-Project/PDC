@@ -13,10 +13,11 @@ ML-DSA or SLH-DSA could replace selected ordinary authentication signatures afte
 
 The `pqc` branch is rebased onto current `master` (3.3.5 build 20) and keeps the wallet-file v4 at-rest hardening, loopback-only wallet RPC guard, and isolated ML-DSA-65 OpenSSL experiment. It also ports Zano `pq_exp`'s experimental SLH-DSA-SHAKE-128s wrapper into `src/crypto/pq.{h,cpp}` and fills the missing low-level Pure SLH-DSA API plus NIST ACVP sigGen coverage.
 
-**HF9 (testnet):** hybrid classical+SLH spend lane (`tx_out_pq` / `txin_pq`), migration turnstile, wallet PQ key derivation + distinct PQ address encoding, and RandomARQ final blake2b_512 PoW check. See [RFC: HF9 hybrid PQ spend](rfc-hf9-hybrid-pq-spend.md). Zarcanum/CLSAG privacy remains classical (explicit residual risk). Mainnet HF9 height stays disabled.
+**HF9–HF12 (testnet):** hybrid classical+SLH spend lane, PoW final blake2b check, HF10 classical tripwire, HF11–12 **hard sunset** of legacy user outs/inputs. See [RFC: full PQ path](rfc-full-pq-path.md) and [RFC: HF9](rfc-hf9-hybrid-pq-spend.md). Zarcanum/CLSAG privacy and PoS coinbase remain classical until Phase-2 research gates. Mainnet HF9–12 heights stay disabled.
 
 ## Reports
 
+- [RFC: Full PQ path (HF9–HF12 + Phase-2)](rfc-full-pq-path.md)
 - [RFC: HF9 hybrid PQ spend + PoW hardening](rfc-hf9-hybrid-pq-spend.md)
 - [Executive summary](executive-summary.md)
 - [Cryptographic inventory](cryptographic-inventory.md)

@@ -322,7 +322,7 @@ simple_wallet::simple_wallet()
   
   m_cmd_binder.set_handler("address", boost::bind(&simple_wallet::print_address, this,ph::_1), "Show current wallet public address");
   m_cmd_binder.set_handler("pq_address", boost::bind(&simple_wallet::print_pq_address, this,ph::_1), "Show hybrid PQ receive address (classical+SLH); distinct encoding, not interchangeable with classical addresses");
-  m_cmd_binder.set_handler("migrate_to_pq", boost::bind(&simple_wallet::migrate_to_pq, this,ph::_1), "migrate_to_pq <amount> - prepare a hybrid PQ output locked to this wallet (HF9 turnstile target)");
+  m_cmd_binder.set_handler("migrate_to_pq", boost::bind(&simple_wallet::migrate_to_pq, this,ph::_1), "migrate_to_pq <amount> - broadcast a zarcanum→PQ turnstile TX to this wallet (requires HF9+)");
   m_cmd_binder.set_handler("integrated_address", boost::bind(&simple_wallet::integrated_address, this,ph::_1), "integrated_address [<payment_id>|<integrated_address] - encodes given payment_id along with wallet's address into an integrated address (random payment_id will be used if none is provided). Decodes given integrated_address into standard address");
   m_cmd_binder.set_handler("show_seed", boost::bind(&simple_wallet::show_seed, this,ph::_1), "Display secret 24 word phrase that could be used to recover this wallet");
   m_cmd_binder.set_handler("spendkey", boost::bind(&simple_wallet::spendkey, this,ph::_1), "Display secret spend key");
@@ -1817,15 +1817,23 @@ bool simple_wallet::migrate_to_pq(const std::vector<std::string> &args)
     return true;
   }
   CONFIRM_WITH_PASSWORD();
-  currency::tx_out_pq out{};
-  if (!m_wallet->migrate_to_pq(amount, out))
+  currency::transaction tx{};
+  try
   {
-    fail_msg_writer() << "failed to prepare PQ turnstile output";
+    if (!m_wallet->migrate_to_pq(amount, tx))
+    {
+      fail_msg_writer() << "failed to construct/broadcast PQ turnstile TX (need HF9+, unlocked legacy balance, PQ keys)";
+      return true;
+    }
+  }
+  catch (const std::exception& e)
+  {
+    fail_msg_writer() << "migrate_to_pq failed: " << e.what();
     return true;
   }
-  success_msg_writer() << "Prepared HF9 PQ output for amount " << currency::print_money(amount)
-    << "; script_root=" << out.script_root
-    << ". Use transfer/construction path after HF9 to publish the turnstile TX.";
+  success_msg_writer() << "Broadcast HF9+ turnstile TX " << currency::get_transaction_hash(tx)
+    << " for amount " << currency::print_money(amount)
+    << " (" << tx.vout.size() << " PQ outs)";
   success_msg_writer() << "PQ address: " << m_wallet->get_pq_address_str();
   return true;
 }

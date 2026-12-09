@@ -5731,7 +5731,10 @@ bool blockchain_storage::check_tx_input(const transaction& tx, size_t in_index, 
 
   const crypto::hash unsigned_prefix = get_pq_unsigned_tx_prefix_hash(tx);
   const crypto::hash digest = make_pq_tx_digest(unsigned_prefix, get_pq_network_id_hash());
-  CHECK_AND_ASSERT_MES(verify_txin_pq_hybrid(pq_in, referenced, digest), false, "PQ hybrid signature verify failed for input #" << in_index << " tx " << tx_prefix_hash);
+  const uint64_t tip_h = get_current_blockchain_size();
+  const bool hf10 = m_core_runtime_config.is_hardfork_active_for_height(ZANO_HARDFORK_10_PQ_TRIPWIRE, tip_h);
+  CHECK_AND_ASSERT_MES(verify_txin_pq(pq_in, referenced, digest, hf10), false,
+    "PQ signature verify failed for input #" << in_index << " tx " << tx_prefix_hash << (hf10 ? " (HF10 SLH-only)" : " (HF9 hybrid)"));
   (void)tx_prefix_hash;
   return true;
 }
@@ -6562,6 +6565,8 @@ bool blockchain_storage::validate_tx_for_hardfork_specific_terms(const transacti
   bool var_is_after_hardfork_4_zone = m_core_runtime_config.is_hardfork_active_for_height(4, block_height);
   bool var_is_after_hardfork_5_zone = m_core_runtime_config.is_hardfork_active_for_height(5, block_height);
   bool var_is_after_hardfork_9_zone = m_core_runtime_config.is_hardfork_active_for_height(ZANO_HARDFORK_09_PQ, block_height);
+  bool var_is_after_hardfork_11_zone = m_core_runtime_config.is_hardfork_active_for_height(ZANO_HARDFORK_11_PQ_SUNSET, block_height);
+  bool var_is_after_hardfork_12_zone = m_core_runtime_config.is_hardfork_active_for_height(ZANO_HARDFORK_12_PQ_FREEZE, block_height);
 
   auto is_allowed_before_hardfork1 = [&](const auto& el) -> bool
   {
@@ -6733,6 +6738,30 @@ bool blockchain_storage::validate_tx_for_hardfork_specific_terms(const transacti
   else if (tx.version >= TRANSACTION_VERSION_POST_HF9)
   {
     CHECK_AND_ASSERT_MES(var_is_after_hardfork_9_zone, false, "tx " << tx_id << " version 3 before HF9");
+  }
+
+  // HF11 hard sunset: non-coinbase outs must be tx_out_pq only.
+  // Coinbase/PoS miner txs keep Zarcanum outs until a PQ-stake RFC.
+  if (var_is_after_hardfork_11_zone && !is_coinbase(tx))
+  {
+    for (size_t i = 0; i < tx.vout.size(); ++i)
+    {
+      CHECK_AND_ASSERT_MES(tx.vout[i].type() == typeid(tx_out_pq), false,
+        "HF11: tx " << tx_id << " non-coinbase output #" << i << " must be tx_out_pq");
+    }
+    // Legacy inputs allowed only as turnstile (all outs already PQ).
+    if (tx_has_legacy_user_input(tx))
+    {
+      CHECK_AND_ASSERT_MES(tx_all_outs_are_pq(tx), false,
+        "HF11: tx " << tx_id << " legacy inputs require turnstile (all outs tx_out_pq)");
+    }
+  }
+
+  // HF12: freeze legacy inputs on non-coinbase.
+  if (var_is_after_hardfork_12_zone && !is_coinbase(tx))
+  {
+    CHECK_AND_ASSERT_MES(!tx_has_legacy_user_input(tx), false,
+      "HF12: tx " << tx_id << " legacy inputs are forbidden (migrate before sunset)");
   }
 
   return true;
@@ -7125,8 +7154,28 @@ bool blockchain_storage::collect_rangeproofs_data_from_tx(const transaction& tx,
   if (tx.version <= TRANSACTION_VERSION_PRE_HF4)
     return true;
 
+  // Flatten zarcanum outs (PQ outs are cleartext and excluded from range proofs).
+  std::vector<const tx_out_zarcanum*> zarcanum_outs;
+  zarcanum_outs.reserve(tx.vout.size());
+  for (const auto& ov : tx.vout)
+  {
+    if (ov.type() == typeid(tx_out_zarcanum))
+      zarcanum_outs.push_back(&boost::get<tx_out_zarcanum>(ov));
+    else
+      CHECK_AND_ASSERT_MES(ov.type() == typeid(tx_out_pq), false, "unexpected output type in range-proof collect");
+  }
+
+  // Pure turnstile / PQ-only outs: transparent amounts, no ZC range proofs.
+  if (zarcanum_outs.empty())
+  {
+    CHECK_AND_ASSERT_MES(tx_all_outs_are_pq(tx), false, "tx " << tx_id << " has no zarcanum outs and is not PQ-only");
+    for (const auto& a : tx.proofs)
+      CHECK_AND_ASSERT_MES(a.type() != typeid(zc_outs_range_proof), false, "PQ-only tx must not carry zc_outs_range_proof");
+    return true;
+  }
+
   size_t range_proofs_count = 0;
-  size_t out_index_offset = 0; //Consolidated Transactions have multiple zc_outs_range_proof entries
+  size_t out_index_offset = 0; // index into zarcanum_outs
   for (const auto& a : tx.proofs)
   {
     if (a.type() == typeid(zc_outs_range_proof))
@@ -7135,11 +7184,12 @@ bool blockchain_storage::collect_rangeproofs_data_from_tx(const transaction& tx,
 
       // validate aggregation proof
       std::vector<const crypto::public_key*> amount_commitment_ptrs_1div8, blinded_asset_id_ptrs_1div8;
-      for(size_t j = out_index_offset; j < tx.vout.size(); ++j)
+      const size_t chunk = zcrp.aggregation_proof.amount_commitments_for_rp_aggregation.size();
+      CHECK_AND_ASSERT_MES(out_index_offset + chunk <= zarcanum_outs.size(), false, "range proof references more zarcanum outs than available");
+      for (size_t j = out_index_offset; j < out_index_offset + chunk; ++j)
       {
-        CHECKED_GET_SPECIFIC_VARIANT(tx.vout[j], const tx_out_zarcanum, zcout, false);
-        amount_commitment_ptrs_1div8.push_back(&zcout.amount_commitment);
-        blinded_asset_id_ptrs_1div8.push_back(&zcout.blinded_asset_id);
+        amount_commitment_ptrs_1div8.push_back(&zarcanum_outs[j]->amount_commitment);
+        blinded_asset_id_ptrs_1div8.push_back(&zarcanum_outs[j]->blinded_asset_id);
       }
       uint8_t err = 0;
       bool r = crypto::verify_vector_UG_aggregation_proof(tx_id, amount_commitment_ptrs_1div8, blinded_asset_id_ptrs_1div8, zcrp.aggregation_proof, &err);
@@ -7153,11 +7203,11 @@ bool blockchain_storage::collect_rangeproofs_data_from_tx(const transaction& tx,
       for (uint8_t i = 0; i != zcrp.aggregation_proof.amount_commitments_for_rp_aggregation.size(); i++)
         agregated_proofs.back().amount_commitments.emplace_back(zcrp.aggregation_proof.amount_commitments_for_rp_aggregation[i]);
 
-      out_index_offset += zcrp.aggregation_proof.amount_commitments_for_rp_aggregation.size();
+      out_index_offset += chunk;
       range_proofs_count++;
     }
   }
-  CHECK_AND_ASSERT_MES(out_index_offset == tx.vout.size(), false, "range proof elements count doesn't match with outputs count: " << out_index_offset << " != " << tx.vout.size());
+  CHECK_AND_ASSERT_MES(out_index_offset == zarcanum_outs.size(), false, "range proof elements count doesn't match zarcanum outs: " << out_index_offset << " != " << zarcanum_outs.size());
   CHECK_AND_ASSERT_MES(range_proofs_count > 0, false, "transaction " << get_transaction_hash(tx) << " doesn't have range proofs");
   CHECK_AND_ASSERT_MES(range_proofs_count == 1 || (get_tx_flags(tx) & TX_FLAG_SIGNATURE_MODE_SEPARATE), false, "transaction " << get_transaction_hash(tx)
     << " doesn't have TX_FLAG_SIGNATURE_MODE_SEPARATE but has range_proofs_count = " << range_proofs_count);

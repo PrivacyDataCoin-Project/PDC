@@ -101,7 +101,8 @@ namespace currency
     tdef_none                         = 0,
     tdef_explicit_native_asset_id     = 0x0001,
     tdef_explicit_amount_to_provide   = 0x0002,
-    tdef_zero_amount_blinding_mask    = 0x0004  // currently it's only used for burning native coins
+    tdef_zero_amount_blinding_mask    = 0x0004, // currently it's only used for burning native coins
+    tdef_create_pq_out                = 0x0008  // HF9+ turnstile / PQ destination: emit tx_out_pq
   };
 
   struct tx_destination_entry
@@ -114,6 +115,8 @@ namespace currency
     destination_option_htlc_out htlc_options;           // htlc options    
     crypto::public_key asset_id = currency::native_coin_asset_id; // not blinded, not premultiplied
     uint64_t flags = 0;                                 // set of flags (see tx_destination_entry_flags)
+    // Local construct only (not on-wire): SLH pk when tdef_create_pq_out is set.
+    crypto::slh_dsa_public_key pq_slh_pk{};
     
     tx_destination_entry() = default;
     tx_destination_entry(uint64_t a, const account_public_address& ad) : amount(a), addr(1, ad) {}
