@@ -365,6 +365,7 @@ jobs:
             '-DBUILD_TESTS=FALSE',
             '-DUSE_PCH=FALSE',
             '-DSTATIC=FALSE',
+            '-DENABLE_ZMQ=ON',
             '-DOPENSSL_USE_STATIC_LIBS=TRUE',
             '-DOPENSSL_MSVC_STATIC_RT=FALSE',
             '-DCMAKE_POLICY_VERSION_MINIMUM=3.5',
@@ -423,6 +424,15 @@ jobs:
           $headers = (& dumpbin.exe /headers (Join-Path $releaseDir 'pdcd.exe')) -join "`n"
           if ($LASTEXITCODE -ne 0 -or $headers -notmatch '8664 machine \(x64\)') {
             throw "pdcd.exe is not a x64 PE binary"
+          }
+
+          $pdcdHelp = & (Join-Path $releaseDir 'pdcd.exe') --help 2>&1 | Out-String
+          if ($pdcdHelp -notmatch '--zmq-rpc-bind-port') {
+            throw 'pdcd.exe was built without ZeroMQ RPC options'
+          }
+          $pdcdDeps = (& dumpbin.exe /dependents (Join-Path $releaseDir 'pdcd.exe')) -join "`n"
+          if ($pdcdDeps -match '(?i)libzmq') {
+            throw 'pdcd.exe must link libzmq statically, not a shared libzmq DLL'
           }
 
       - name: Derive package version

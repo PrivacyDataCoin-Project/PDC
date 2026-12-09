@@ -115,6 +115,7 @@ jobs:
             -D CMAKE_OSX_DEPLOYMENT_TARGET=${{ matrix.osx_min }} \
             -D CMAKE_POLICY_VERSION_MINIMUM=3.5 \
             -D CMAKE_EXE_LINKER_FLAGS="-liconv" \
+            -D ENABLE_ZMQ=ON \
             -D BOOST_ROOT="$DEPS_DIR/boost" \
             -D OPENSSL_ROOT_DIR="$DEPS_DIR/openssl" \
             ..
@@ -174,6 +175,14 @@ jobs:
           ./pdcd --version
           ./simplewallet --version
           ./connectivity_tool --version
+          if ! ./pdcd --help | grep -F -- '--zmq-rpc-bind-port' >/dev/null; then
+            echo '::error::pdcd was built without ZeroMQ RPC options'
+            exit 1
+          fi
+          if otool -L ./pdcd | grep -Ei 'libzmq'; then
+            echo '::error::pdcd must link libzmq statically, not a shared libzmq'
+            exit 1
+          fi
 
       - name: Package
         env:
@@ -461,6 +470,7 @@ jobs:
             -D CMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
             -D CMAKE_POLICY_VERSION_MINIMUM=3.5 \
             -D CMAKE_EXE_LINKER_FLAGS="-liconv" \
+            -D ENABLE_ZMQ=ON \
             -D BOOST_ROOT="$DEPS_DIR/boost" \
             -D OPENSSL_ROOT_DIR="$DEPS_DIR/openssl" \
             ..
@@ -749,6 +759,7 @@ jobs:
             -D CMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
             -D CMAKE_POLICY_VERSION_MINIMUM=3.5 \
             -D CMAKE_EXE_LINKER_FLAGS="-liconv" \
+            -D ENABLE_ZMQ=ON \
             -D BOOST_ROOT="$DEPS_DIR/boost" \
             -D OPENSSL_ROOT_DIR="$DEPS_DIR/openssl" \
             ..
