@@ -1,0 +1,64 @@
+[  8%] Built target lmdb
+[ 14%] Built target mdbx
+[ 14%] Built target zlibstatic
+[ 14%] Built target ethash
+[ 20%] Built target libminiupnpc-static
+[ 30%] Built target randomx
+[ 40%] Built target crypto
+[ 83%] Built target objects
+CMake Warning at src/version.cmake:22 (message):
+  Cannot determine current revision via git describe (match v3.3.4).  Falling
+  back to rev-parse.
+
+
+[ 83%] Built target libzmq-static
+[ 83%] Built target version
+[ 84%] Built target pdc_zmq
+[ 85%] Built target rpc
+[ 85%] Built target stratum
+[ 91%] Built target common
+[ 98%] Built target currency_core
+[100%] Built target daemon
+[  8%] Built target lmdb
+[  9%] Built target ethash
+[  9%] Built target mdbx
+[ 14%] Built target zlibstatic
+[ 24%] Built target randomx
+[ 34%] Built target crypto
+[ 76%] Built target objects
+CMake Warning at src/version.cmake:22 (message):
+  Cannot determine current revision via git describe (match v3.3.4).  Falling
+  back to rev-parse.
+
+
+[ 76%] Built target version
+[ 76%] Built target libzmq-static
+[ 77%] Built target rpc
+[ 81%] Built target tor-connect
+[ 87%] Built target common
+[ 94%] Built target currency_core
+[ 98%] Built target wallet
+[100%] Built target simplewallet
+	Command being timed: "cmake --build build/release --target daemon simplewallet -j10"
+	User time (seconds): 8.98
+	System time (seconds): 6.17
+	Percent of CPU this job got: 254%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:05.95
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 23040
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 388
+	Minor (reclaiming a frame) page faults: 106289
+	Voluntary context switches: 3366
+	Involuntary context switches: 210
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 17936
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0
