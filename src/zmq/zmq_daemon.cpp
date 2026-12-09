@@ -24,6 +24,7 @@ namespace currency
     const command_line::arg_descriptor<std::string> arg_bind_ip("zmq-rpc-bind-ip", "ZMQ RPC IP literal", "127.0.0.1");
     const command_line::arg_descriptor<uint16_t> arg_bind_port("zmq-rpc-bind-port", "Enable ZMQ RPC on this port (0 disables RPC)", 0);
     const command_line::arg_descriptor<std::vector<std::string>> arg_pub("zmq-pub", "Publish events at this ZMQ endpoint (repeatable)");
+    const command_line::arg_descriptor<bool> arg_pub_full("zmq-pub-full", "Also publish json-full-* topics (hex blobs / miner_data). Default: minimal topics only");
     const command_line::arg_descriptor<bool> arg_external("confirm-zmq-rpc-external-bind", "Confirm unauthenticated external ZMQ RPC access");
     const command_line::arg_descriptor<bool> arg_restricted("restricted-zmq-rpc", "Only allow read-only ZMQ RPC methods");
 
@@ -42,8 +43,7 @@ namespace currency
         epee::string_tools::buff_to_hex_nodelimer(blob) + "\"}";
     }
 
-    // Cheap stand-in for the eventual hex payload, used only to cap the queue
-    // while the blockchain/pool lock is still held.
+    // Upper bound for queue accounting only. Hex wire is ~2x the binary blob.
     size_t estimate_transaction_bytes(const transaction& tx)
     {
       return 256
@@ -60,38 +60,68 @@ namespace currency
       return estimate_transaction_bytes(bl.miner_tx) + bl.tx_hashes.size() * sizeof(crypto::hash) + 64;
     }
 
+    // Snapshots are copied under the caller's lock; every wire frame is built
+    // once on the ZMQ thread. The application queue is FIFO, so a pool notify
+    // that runs before a chain notify keeps Monero-style pool-then-chain order.
     struct chain_snapshot
     {
       std::vector<block> blocks;
       std::string pow_difficulty;
       std::string pos_difficulty;
+      bool publish_full = false;
+    };
+
+    struct txpool_snapshot
+    {
+      transaction tx;
+      crypto::hash id = null_hash;
+      uint64_t blob_size = 0;
+      uint64_t fee = 0;
+      bool publish_full = false;
     };
 
     std::vector<std::string> chain_messages(const chain_snapshot& snap)
     {
-      std::string ids, full;
+      std::string ids;
+      std::string full;
       for (const auto& block : snap.blocks)
       {
         if (!ids.empty())
-        {
           ids += ',';
-          full += ',';
-        }
         const auto id = get_block_hash(block);
         ids += '"' + hash_hex(id) + '"';
-        full += full_record(block, id);
+        if (snap.publish_full)
+        {
+          if (!full.empty())
+            full += ',';
+          full += full_record(block, id);
+        }
       }
       const auto& first = snap.blocks.front();
-      const auto& tip = snap.blocks.back();
-      return {
-        "json-minimal-chain_main:{\"first_height\":" + std::to_string(get_block_height(first)) +
-          ",\"first_prev_id\":\"" + hash_hex(first.prev_id) + "\",\"ids\":[" + ids + "]}",
-        "json-full-chain_main:[" + full + "]",
-        "json-full-miner_data:{\"height\":" + std::to_string(get_block_height(tip) + 1) +
+      std::vector<std::string> out;
+      out.push_back("json-minimal-chain_main:{\"first_height\":" + std::to_string(get_block_height(first)) +
+        ",\"first_prev_id\":\"" + hash_hex(first.prev_id) + "\",\"ids\":[" + ids + "]}");
+      if (snap.publish_full)
+      {
+        const auto& tip = snap.blocks.back();
+        out.push_back("json-full-chain_main:[" + full + "]");
+        out.push_back("json-full-miner_data:{\"height\":" + std::to_string(get_block_height(tip) + 1) +
           ",\"prev_id\":\"" + hash_hex(get_block_hash(tip)) +
           "\",\"pow_difficulty\":\"" + snap.pow_difficulty +
-          "\",\"pos_difficulty\":\"" + snap.pos_difficulty + "\"}"
-      };
+          "\",\"pos_difficulty\":\"" + snap.pos_difficulty + "\"}");
+      }
+      return out;
+    }
+
+    std::vector<std::string> txpool_messages(const txpool_snapshot& snap)
+    {
+      std::vector<std::string> out;
+      out.push_back("json-minimal-txpool_add:[{\"id\":\"" + hash_hex(snap.id) +
+        "\",\"blob_size\":" + std::to_string(snap.blob_size) +
+        ",\"fee\":" + std::to_string(snap.fee) + "}]");
+      if (snap.publish_full)
+        out.push_back("json-full-txpool_add:[" + full_record(snap.tx, snap.id) + "]");
+      return out;
     }
 
     void reject_ipv6_pub_endpoint(const std::string& endpoint)
@@ -131,6 +161,7 @@ namespace currency
     command_line::add_arg(desc, arg_bind_ip);
     command_line::add_arg(desc, arg_bind_port);
     command_line::add_arg(desc, arg_pub);
+    command_line::add_arg(desc, arg_pub_full);
     command_line::add_arg(desc, arg_external);
     command_line::add_arg(desc, arg_restricted);
   }
@@ -184,6 +215,7 @@ namespace currency
         LOG_PRINT_L0("ZMQ RPC is bound outside loopback; restricted mode is forced and cannot be disabled");
       restricted = true;
     }
+    const bool publish_full = command_line::get_arg(vm, arg_pub_full);
     auto report_error = [](const std::string& error) { LOG_ERROR(error); };
     auto server = std::make_shared<zmq_server>(
       [&rpc, restricted](const std::string& request) { return rpc.handle_zmq_request(request, restricted); },
@@ -193,12 +225,44 @@ namespace currency
       LOG_PRINT_L0("ZMQ RPC listening at " << server->rpc_endpoint());
     for (const auto& pub : server->pub_endpoints())
       LOG_PRINT_L0("ZMQ PUB listening at " << pub);
+    if (server->publishing())
+    {
+      LOG_PRINT_L0("ZMQ PUB topics: json-minimal-*" <<
+        (publish_full ? " and json-full-* (--zmq-pub-full)" : " only (pass --zmq-pub-full for hex blobs)"));
+    }
 
     if (server->publishing())
     {
       std::weak_ptr<zmq_server> weak = server;
       auto& chain = cr.get_blockchain_storage();
-      chain.set_block_notify([weak, &chain, report_error](const std::vector<block>& blocks)
+      // Pool notifies must remain able to enqueue before a later chain notify
+      // on the same FIFO queue (Monero: txpool_add before chain_main).
+      cr.get_tx_pool().set_txpool_notify([weak, report_error, publish_full](const transaction& tx, const crypto::hash& id, uint64_t size, uint64_t fee)
+      {
+        if (auto server = weak.lock())
+        {
+          try
+          {
+            txpool_snapshot snap;
+            snap.id = id;
+            snap.blob_size = size;
+            snap.fee = fee;
+            snap.publish_full = publish_full;
+            size_t cost = 128 + sizeof(crypto::hash);
+            if (publish_full)
+            {
+              snap.tx = tx;
+              cost += estimate_transaction_bytes(tx) * 2;
+            }
+            server->publish_deferred(cost, [snap = std::move(snap)]() { return txpool_messages(snap); });
+          }
+          catch (const std::exception& error)
+          {
+            report_error(std::string("ZMQ transaction notification failed: ") + error.what());
+          }
+        }
+      });
+      chain.set_block_notify([weak, &chain, report_error, publish_full](const std::vector<block>& blocks)
       {
         if (blocks.empty())
           return;
@@ -206,41 +270,24 @@ namespace currency
         {
           try
           {
-            // Snapshot under the caller lock. Hex and canonical blobs are built
-            // later on the ZMQ thread so initial sync does not serialize every
-            // block while the pool lock is held.
-            size_t cost = 0;
-            for (const auto& block : blocks)
-              cost += estimate_block_bytes(block) * 2 + 128;
+            // Snapshot under the caller lock. Frames are built once on the ZMQ
+            // thread so initial sync does not hex-encode under the pool lock.
             chain_snapshot snap;
             snap.blocks = blocks;
-            snap.pow_difficulty = chain.get_cached_next_difficulty(false).convert_to<std::string>();
-            snap.pos_difficulty = chain.get_cached_next_difficulty(true).convert_to<std::string>();
+            snap.publish_full = publish_full;
+            size_t cost = 256 + blocks.size() * (sizeof(crypto::hash) + 32);
+            if (publish_full)
+            {
+              snap.pow_difficulty = chain.get_cached_next_difficulty(false).convert_to<std::string>();
+              snap.pos_difficulty = chain.get_cached_next_difficulty(true).convert_to<std::string>();
+              for (const auto& block : blocks)
+                cost += estimate_block_bytes(block) * 2 + 128;
+            }
             server->publish_deferred(cost, [snap = std::move(snap)]() { return chain_messages(snap); });
           }
           catch (const std::exception& error)
           {
             report_error(std::string("ZMQ block notification failed: ") + error.what());
-          }
-        }
-      });
-      cr.get_tx_pool().set_txpool_notify([weak, report_error](const transaction& tx, const crypto::hash& id, uint64_t size, uint64_t fee)
-      {
-        if (auto server = weak.lock())
-        {
-          try
-          {
-            server->publish("json-minimal-txpool_add:[{\"id\":\"" + hash_hex(id) +
-              "\",\"blob_size\":" + std::to_string(size) + ",\"fee\":" + std::to_string(fee) + "}]");
-            const size_t cost = estimate_transaction_bytes(tx) * 2 + 128;
-            server->publish_deferred(cost, [tx, id]()
-            {
-              return std::vector<std::string>{"json-full-txpool_add:[" + full_record(tx, id) + "]"};
-            });
-          }
-          catch (const std::exception& error)
-          {
-            report_error(std::string("ZMQ transaction notification failed: ") + error.what());
           }
         }
       });
