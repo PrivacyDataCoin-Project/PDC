@@ -39,6 +39,9 @@ namespace crypto
   // Domain separation used by the high-level hash helpers below (includes the
   // trailing NUL in the OpenSSL context-string length, matching Zano).
   static constexpr const char SLH_DSA_DOMAIN_HASH_HELPER[] = "PDC_HDS_PQ_SLH_DSA_SHAKE_128S_";
+  // HF9 hybrid PQ transaction signature context (includes trailing NUL in length).
+  static constexpr const char SLH_DSA_DOMAIN_TX_V3[] = "PDC_HDS_PQ_TX_V3_";
+  static constexpr const char PQ_OUT_SCRIPT_DOMAIN[] = "PDC_PQ_OUT";
 
   bool generate_slh_dsa_keypair(slh_dsa_secret_key& sk, slh_dsa_public_key& pk) noexcept;
   bool generate_slh_dsa_keypair_from_seed(const slh_dsa_seed& seed, slh_dsa_secret_key& sk, slh_dsa_public_key& pk) noexcept;

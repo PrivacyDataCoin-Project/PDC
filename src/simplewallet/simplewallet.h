@@ -74,6 +74,8 @@ namespace currency
     bool transfer(const std::vector<std::string> &args);
     bool resync_wallet(const std::vector<std::string> &args);    
     bool print_address(const std::vector<std::string> &args = std::vector<std::string>());
+    bool print_pq_address(const std::vector<std::string> &args = std::vector<std::string>());
+    bool migrate_to_pq(const std::vector<std::string> &args);
     bool show_seed(const std::vector<std::string> &args);
     bool spendkey(const std::vector<std::string> &args);
     bool viewkey(const std::vector<std::string> &args);

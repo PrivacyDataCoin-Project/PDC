@@ -33,6 +33,7 @@
 #include "miner_common.h"
 #include "storages/portable_storage_template_helper.h"
 #include "basic_pow_helpers.h"
+#include "pq_tx.h"
 #include "version.h"
 #include "tx_semantic_validation.h"
 #include "crypto/RIPEMD160_helper.h"
@@ -773,6 +774,15 @@ bool blockchain_storage::purge_transaction_keyimages_from_blockchain(const trans
     bool operator()(const txin_zc_input& inp) const
     {
       return process_input(inp.k_image, inp.key_offsets, 0 /* amount */);
+    }
+    bool operator()(const txin_pq& inp) const
+    {
+      if (!m_bcs.update_spent_tx_flags_for_input(inp.out_ref.tx_id, inp.out_ref.n, false))
+      {
+        LOG_ERROR("update_spent_tx_flags_for_input failed for PQ out " << inp.out_ref.tx_id << ":" << inp.out_ref.n);
+        return false;
+      }
+      return true;
     }
   };
 
@@ -1900,12 +1910,18 @@ bool blockchain_storage::handle_alternative_block(const block& b, const crypto::
         "Alternative PoW block nonce " << abei.bl.nonce << " exceeds 32-bit space used by RandomARQ/XMRig");
 
       proof_of_work = get_block_longhash(abei.bl);
+      const crypto::hash header_mining_hash = get_block_header_mining_hash(abei.bl);
+      const bool hf9 = m_core_runtime_config.is_hardfork_active_for_height(ZANO_HARDFORK_09_PQ, abei.height);
+      const bool pow_ok = hf9
+        ? check_pow_hash_hf9(proof_of_work, header_mining_hash, abei.height, current_diff)
+        : check_hash_64(proof_of_work, current_diff);
 
-      if (!check_hash_64(proof_of_work, current_diff))
+      if (!pow_ok)
       {
         LOG_PRINT_RED_L0("Block with id: " << id
           << ENDL << " for alternative chain, have not enough proof of work: " << proof_of_work
-          << ENDL << " expected difficulty: " << current_diff);
+          << ENDL << " expected difficulty: " << current_diff
+          << (hf9 ? " (HF9 blake2b final)" : ""));
         bvc.m_verification_failed = true;
         return false;
       }
@@ -2210,12 +2226,19 @@ bool blockchain_storage::pre_validate_relayed_block(block& bl, block_verificatio
       "Relayed PoW block nonce " << bl.nonce << " exceeds 32-bit space used by RandomARQ/XMRig");
 
     proof_hash = get_block_longhash(bl); //get_block_longhash(bl);
+    const uint64_t height = get_block_height(bl);
+    const crypto::hash header_mining_hash = get_block_header_mining_hash(bl);
+    const bool hf9 = m_core_runtime_config.is_hardfork_active_for_height(ZANO_HARDFORK_09_PQ, height);
+    const bool pow_ok = hf9
+      ? check_pow_hash_hf9(proof_hash, header_mining_hash, height, current_diffic)
+      : check_hash_64(proof_hash, current_diffic);
 
-    if (!check_hash_64(proof_hash, current_diffic))
+    if (!pow_ok)
     {
       LOG_PRINT_L0("Block with id: " << id << ENDL
         << "	: " << proof_hash << ENDL
-        << "unexpected difficulty: " << current_diffic);
+        << "unexpected difficulty: " << current_diffic
+        << (hf9 ? " (HF9 blake2b final)" : ""));
       bvc.m_verification_failed = true;
       bvc.m_added_to_main_chain = true;
       return false;
@@ -4104,6 +4127,9 @@ bool blockchain_storage::push_transaction_to_global_outs_index(const transaction
       // TODO: CZ, consider using separate table for hidden amounts
       m_db_outputs.push_back_item(0, global_output_entry::construct(tx_id, output_index));
       global_indexes.push_back(m_db_outputs.get_item_size(0) - 1);
+    VARIANT_CASE_CONST(tx_out_pq, opq)
+      m_db_outputs.push_back_item(opq.amount, global_output_entry::construct(tx_id, output_index));
+      global_indexes.push_back(m_db_outputs.get_item_size(opq.amount) - 1);
     VARIANT_CASE_THROW_ON_OTHER();
     VARIANT_SWITCH_END();
     ++output_index;
@@ -4145,6 +4171,8 @@ bool blockchain_storage::get_outs(uint64_t amount, std::list<crypto::public_key>
       }
     VARIANT_CASE_CONST(tx_out_zarcanum, toz)
       //@#@
+    VARIANT_CASE_CONST(tx_out_pq, opq)
+      pkeys.push_back(opq.classical_pk);
     VARIANT_CASE_THROW_ON_OTHER();
     VARIANT_SWITCH_END();
   }
@@ -4185,6 +4213,9 @@ bool blockchain_storage::pop_transaction_from_global_index(const transaction& tx
       }
     VARIANT_CASE_CONST(tx_out_zarcanum, toz)
       if (!do_pop_output(i, 0))
+        return false;
+    VARIANT_CASE_CONST(tx_out_pq, opq)
+      if (!do_pop_output(i, opq.amount))
         return false;
     VARIANT_CASE_THROW_ON_OTHER();
     VARIANT_SWITCH_END();
@@ -5149,6 +5180,15 @@ namespace currency
     {
       return visit(0, in.k_image, in.key_offsets);
     }
+    bool operator()(const txin_pq& in) const
+    {
+      if (!m_bcs.update_spent_tx_flags_for_input(in.out_ref.tx_id, in.out_ref.n, true))
+      {
+        LOG_PRINT_RED_L0("Failed to update_spent_tx_flags_for_input for PQ out " << in.out_ref.tx_id << ":" << in.out_ref.n);
+        return false;
+      }
+      return true;
+    }
   };
 }
 
@@ -5490,7 +5530,7 @@ bool check_tx_explicit_asset_id_rules(const transaction& tx, bool all_tx_ins_hav
   if (tx.version <= TRANSACTION_VERSION_PRE_HF4)
     return true;
 
-  // ( assuming that post-HF4 txs can only have tx_out_zarcanum outs )
+  // Post-HF4: zarcanum outs; HF9 also allows transparent tx_out_pq (native).
 
   bool r = false;
   // if all tx inputs have explicit native asset id AND it does not emit a new asset THEN all outputs must have explicit asset id (native coin)
@@ -5498,6 +5538,8 @@ bool check_tx_explicit_asset_id_rules(const transaction& tx, bool all_tx_ins_hav
   {
     for(size_t j = 0, k = tx.vout.size(); j < k; ++j)
     {
+      if (tx.vout[j].type() == typeid(tx_out_pq))
+        continue; // clear native amount
       r = crypto::point_t(boost::get<tx_out_zarcanum>(tx.vout[j]).blinded_asset_id).modify_mul8().to_public_key() == native_coin_asset_id;
       CHECK_AND_ASSERT_MES(r, false, "output #" << j << " has a non-explicit asset id in a tx where all inputs have an explicit native asset id");
     }
@@ -5506,6 +5548,10 @@ bool check_tx_explicit_asset_id_rules(const transaction& tx, bool all_tx_ins_hav
   {
     for(size_t j = 0, k = tx.vout.size(); j < k; ++j)
     {
+      if (tx.vout[j].type() == typeid(tx_out_pq))
+      {
+        CHECK_AND_ASSERT_MES(false, false, "output #" << j << " is transparent PQ in a non-explicit-native-asset tx");
+      }
       const tx_out_zarcanum& zo = boost::get<tx_out_zarcanum>(tx.vout[j]);
       r = zo.stealth_address == null_pkey || crypto::point_t(zo.blinded_asset_id).modify_mul8().to_public_key() != native_coin_asset_id;
       CHECK_AND_ASSERT_MES(r, false, "output #" << j << " has an explicit asset id in a tx where not all inputs have an explicit native asset id");
@@ -5535,6 +5581,13 @@ bool blockchain_storage::have_tx_keyimges_as_spent(const transaction &tx) const
     else if (in.type() == typeid(txin_gen))
     {
       // skip txin_gen
+    }
+    else if (in.type() == typeid(txin_pq))
+    {
+      const txin_pq& pq = boost::get<txin_pq>(in);
+      auto src_ptr = m_db_transactions.find(pq.out_ref.tx_id);
+      if (src_ptr && pq.out_ref.n < src_ptr->m_spent_flags.size() && src_ptr->m_spent_flags[pq.out_ref.n])
+        return true;
     }
     else
     {
@@ -5616,6 +5669,14 @@ bool blockchain_storage::check_tx_inputs(const transaction& tx, const crypto::ha
         return false;
       }
     }
+    VARIANT_CASE_CONST(txin_pq, in_pq)
+    {
+      if (!check_tx_input(tx, sig_index, in_pq, tx_prefix_hash, max_used_block_height))
+      {
+        LOG_ERROR("Failed to validate PQ input #" << sig_index << " in tx: " << tx_prefix_hash);
+        return false;
+      }
+    }
     VARIANT_CASE_THROW_ON_OTHER();
     VARIANT_SWITCH_END();
 
@@ -5626,7 +5687,16 @@ bool blockchain_storage::check_tx_inputs(const transaction& tx, const crypto::ha
   TIME_MEASURE_START_PD(tx_check_inputs_attachment_check);
   if (!m_is_in_checkpoint_zone)
   {
-    CHECK_AND_ASSERT_MES(tx.signatures.size() == sig_index, false, "tx signatures count differs from inputs");
+    // Pure PQ txs embed signatures in vin; allow empty signatures array.
+    const bool pure_pq = tx.version >= TRANSACTION_VERSION_POST_HF9 && tx_contains_pq_types(tx)
+      && std::none_of(tx.vin.begin(), tx.vin.end(), [](const txin_v& v) {
+           return v.type() == typeid(txin_to_key) || v.type() == typeid(txin_zc_input)
+               || v.type() == typeid(txin_htlc) || v.type() == typeid(txin_multisig);
+         });
+    if (!pure_pq)
+      CHECK_AND_ASSERT_MES(tx.signatures.size() == sig_index, false, "tx signatures count differs from inputs");
+    else
+      CHECK_AND_ASSERT_MES(tx.signatures.empty() || tx.signatures.size() == sig_index, false, "PQ tx signatures layout invalid");
     if (!(get_tx_flags(tx) & TX_FLAG_SIGNATURE_MODE_SEPARATE))
     {
       bool r = validate_attachment_info(tx.extra, tx.attachment, false);
@@ -5642,6 +5712,28 @@ bool blockchain_storage::check_tx_inputs(const transaction& tx, const crypto::ha
 bool blockchain_storage::is_tx_spendtime_unlocked(uint64_t unlock_time) const
 {
   return currency::is_tx_spendtime_unlocked(unlock_time, get_current_blockchain_size(), m_core_runtime_config.get_core_time());
+}
+//------------------------------------------------------------------
+bool blockchain_storage::check_tx_input(const transaction& tx, size_t in_index, const txin_pq& pq_in, const crypto::hash& tx_prefix_hash, uint64_t& max_related_block_height) const
+{
+  CRITICAL_REGION_LOCAL(m_read_lock);
+  auto src_ptr = m_db_transactions.find(pq_in.out_ref.tx_id);
+  CHECK_AND_ASSERT_MES(src_ptr, false, "PQ input #" << in_index << " references missing tx " << pq_in.out_ref.tx_id);
+  CHECK_AND_ASSERT_MES(pq_in.out_ref.n < src_ptr->tx.vout.size(), false, "PQ input #" << in_index << " out index OOB");
+  CHECK_AND_ASSERT_MES(pq_in.out_ref.n < src_ptr->m_spent_flags.size(), false, "PQ input #" << in_index << " spent flags OOB");
+  CHECK_AND_ASSERT_MES(!src_ptr->m_spent_flags[pq_in.out_ref.n], false, "PQ input #" << in_index << " already spent");
+  CHECK_AND_ASSERT_MES(src_ptr->tx.vout[pq_in.out_ref.n].type() == typeid(tx_out_pq), false, "PQ input #" << in_index << " does not reference tx_out_pq");
+  const tx_out_pq& referenced = boost::get<tx_out_pq>(src_ptr->tx.vout[pq_in.out_ref.n]);
+  CHECK_AND_ASSERT_MES(referenced.amount == pq_in.amount, false, "PQ input amount mismatch");
+
+  if (src_ptr->m_keeper_block_height > max_related_block_height)
+    max_related_block_height = src_ptr->m_keeper_block_height;
+
+  const crypto::hash unsigned_prefix = get_pq_unsigned_tx_prefix_hash(tx);
+  const crypto::hash digest = make_pq_tx_digest(unsigned_prefix, get_pq_network_id_hash());
+  CHECK_AND_ASSERT_MES(verify_txin_pq_hybrid(pq_in, referenced, digest), false, "PQ hybrid signature verify failed for input #" << in_index << " tx " << tx_prefix_hash);
+  (void)tx_prefix_hash;
+  return true;
 }
 //------------------------------------------------------------------
 bool blockchain_storage::check_tx_input(const transaction& tx, size_t in_index, const txin_to_key& txin, const crypto::hash& tx_prefix_hash, uint64_t& max_related_block_height, uint64_t& source_max_unlock_time_for_pos_coinbase) const
@@ -6469,6 +6561,7 @@ bool blockchain_storage::validate_tx_for_hardfork_specific_terms(const transacti
   bool var_is_after_hardfork_3_zone = m_core_runtime_config.is_hardfork_active_for_height(3, block_height);
   bool var_is_after_hardfork_4_zone = m_core_runtime_config.is_hardfork_active_for_height(4, block_height);
   bool var_is_after_hardfork_5_zone = m_core_runtime_config.is_hardfork_active_for_height(5, block_height);
+  bool var_is_after_hardfork_9_zone = m_core_runtime_config.is_hardfork_active_for_height(ZANO_HARDFORK_09_PQ, block_height);
 
   auto is_allowed_before_hardfork1 = [&](const auto& el) -> bool
   {
@@ -6509,6 +6602,13 @@ bool blockchain_storage::validate_tx_for_hardfork_specific_terms(const transacti
     return true;
   };
 
+  auto is_allowed_before_hardfork9 = [&](const auto& el) -> bool
+  {
+    CHECK_AND_ASSERT_MES(el.type() != typeid(txin_pq), false, "tx " << tx_id << " contains txin_pq which is not allowed on height " << block_height);
+    CHECK_AND_ASSERT_MES(el.type() != typeid(tx_out_pq), false, "tx " << tx_id << " contains tx_out_pq which is not allowed on height " << block_height);
+    return true;
+  };
+
   //inputs
   for (const auto& in : tx.vin)
   {
@@ -6521,6 +6621,8 @@ bool blockchain_storage::validate_tx_for_hardfork_specific_terms(const transacti
     if (!var_is_after_hardfork_4_zone && !is_allowed_before_hardfork4(in))
       return false;
     if (var_is_after_hardfork_4_zone && !is_allowed_after_hardfork4(in))
+      return false;
+    if (!var_is_after_hardfork_9_zone && !is_allowed_before_hardfork9(in))
       return false;
   }
   //outputs
@@ -6535,6 +6637,8 @@ bool blockchain_storage::validate_tx_for_hardfork_specific_terms(const transacti
     if (!var_is_after_hardfork_4_zone && !is_allowed_before_hardfork4(out))
       return false;
     if (var_is_after_hardfork_4_zone && !is_allowed_after_hardfork4(out))
+      return false;
+    if (!var_is_after_hardfork_9_zone && !is_allowed_before_hardfork9(out))
       return false;
   }
 
@@ -6613,6 +6717,23 @@ bool blockchain_storage::validate_tx_for_hardfork_specific_terms(const transacti
     }
   }
 
+  if (tx_contains_pq_types(tx))
+  {
+    CHECK_AND_ASSERT_MES(var_is_after_hardfork_9_zone, false, "tx " << tx_id << " contains PQ types before HF9");
+    CHECK_AND_ASSERT_MES(tx.version >= TRANSACTION_VERSION_POST_HF9, false, "tx " << tx_id << " uses PQ types with version " << tx.version);
+    for (const auto& out : tx.vout)
+    {
+      if (out.type() != typeid(tx_out_pq))
+        continue;
+      const tx_out_pq& op = boost::get<tx_out_pq>(out);
+      CHECK_AND_ASSERT_MES(op.amount > 0, false, "tx " << tx_id << " has zero-amount tx_out_pq");
+      CHECK_AND_ASSERT_MES(make_pq_out_script_root(op.classical_pk, op.slh_pk) == op.script_root, false, "tx " << tx_id << " tx_out_pq script_root mismatch");
+    }
+  }
+  else if (tx.version >= TRANSACTION_VERSION_POST_HF9)
+  {
+    CHECK_AND_ASSERT_MES(var_is_after_hardfork_9_zone, false, "tx " << tx_id << " version 3 before HF9");
+  }
 
   return true;
 }
@@ -7116,18 +7237,24 @@ bool blockchain_storage::handle_block_to_main_chain(const block& bl, const crypt
       "PoW block nonce " << bl.nonce << " exceeds 32-bit space used by RandomARQ/XMRig");
 
     proof_hash = get_block_longhash(bl);
+    const crypto::hash header_mining_hash = get_block_header_mining_hash(bl);
+    const bool hf9 = m_core_runtime_config.is_hardfork_active_for_height(ZANO_HARDFORK_09_PQ, height);
+    const bool pow_ok = hf9
+      ? check_pow_hash_hf9(proof_hash, header_mining_hash, height, current_diffic)
+      : check_hash_64(proof_hash, current_diffic);
 
-    if (!check_hash_64(proof_hash, current_diffic))
+    if (!pow_ok)
     {
       LOG_ERROR("Block with id: " << id << ENDL
         << "PoW hash: " << proof_hash << ENDL
         << "nonce: " << bl.nonce << ENDL
-        << "header_mining_hash: " << get_block_header_mining_hash(bl) << ENDL
-        << "expected difficulty: " << current_diffic);
+        << "header_mining_hash: " << header_mining_hash << ENDL
+        << "expected difficulty: " << current_diffic
+        << (hf9 ? " (HF9 blake2b final)" : ""));
       // Legacy check_hash() tested the opposite 64-bit word from XMRig. Chains
       // mined before the check_hash_64 consensus switch fail here and must be
       // wiped on every node (including the seed) — they cannot be synced.
-      if (check_hash(proof_hash, current_diffic))
+      if (!hf9 && check_hash(proof_hash, current_diffic))
       {
         LOG_PRINT_RED_L0("PoW hash meets LEGACY check_hash but not XMRig check_hash_64. "
           "Peer is serving a pre-check_hash_64 chain; wipe blockchain data and resync "
@@ -8435,6 +8562,10 @@ bool blockchain_storage::is_output_allowed_for_input(const tx_out_v& out_v, cons
   {
     return is_output_allowed_for_input(boost::get<tx_out_zarcanum>(out_v), in_v);
   }
+  else if (out_v.type() == typeid(tx_out_pq))
+  {
+    return is_output_allowed_for_input(boost::get<tx_out_pq>(out_v), in_v);
+  }
   else
   {
     LOG_ERROR("[is_output_allowed_for_input]: Wrong output type in : " << out_v.type().name());
@@ -8495,6 +8626,13 @@ bool blockchain_storage::is_output_allowed_for_input(const txout_to_key& out_v, 
 bool blockchain_storage::is_output_allowed_for_input(const tx_out_zarcanum& out, const txin_v& in_v) const
 {
   CHECK_AND_ASSERT_MES(in_v.type() == typeid(txin_zc_input), false, "tx_out_zarcanum can only be referenced by txin_zc_input, not by " << in_v.type().name());
+  return true;
+}
+//------------------------------------------------------------------
+bool blockchain_storage::is_output_allowed_for_input(const tx_out_pq& out, const txin_v& in_v) const
+{
+  CHECK_AND_ASSERT_MES(in_v.type() == typeid(txin_pq), false, "tx_out_pq can only be referenced by txin_pq, not by " << in_v.type().name());
+  (void)out;
   return true;
 }
 //------------------------------------------------------------------

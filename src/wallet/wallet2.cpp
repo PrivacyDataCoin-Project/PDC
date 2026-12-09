@@ -26,6 +26,9 @@ using namespace epee;
 #include "common/wallet_file_crypto.h"
 #include "sweep_selection.h"
 #include "currency_core/currency_format_utils.h"
+#include "currency_core/pq_tx.h"
+#include "crypto/pq.h"
+#include <openssl/crypto.h>
 #include "currency_core/bc_offers_service_basic.h"
 #include "rpc/core_rpc_server_commands_defs.h"
 #include "misc_language.h"
@@ -3422,6 +3425,55 @@ void wallet2::load_keys(const std::string& buff, const std::string& password, ui
   m_account = std::move(loaded_account);
   m_watch_only = loaded_watch_only;
   init_log_prefix();
+  ensure_pq_keys();
+}
+//----------------------------------------------------------------------------------------------------
+bool wallet2::ensure_pq_keys()
+{
+  if (m_pq_keys_ready)
+    return true;
+  if (m_watch_only || m_account.is_watch_only())
+  {
+    m_pq_keys_ready = false;
+    return false;
+  }
+  crypto::slh_dsa_seed seed{};
+  if (!currency::derive_slh_seed_from_spend_seed(m_account.get_keys().spend_secret_key, seed))
+    return false;
+  if (!crypto::generate_slh_dsa_keypair_from_seed(seed, m_slh_sk, m_slh_pk))
+    return false;
+  OPENSSL_cleanse(seed.data, sizeof(seed.data));
+  m_pq_keys_ready = true;
+  return true;
+}
+//----------------------------------------------------------------------------------------------------
+currency::pq_account_public_address wallet2::get_pq_account_address() const
+{
+  currency::pq_account_public_address addr{};
+  addr.classical_pk = m_account.get_public_address().spend_public_key;
+  addr.slh_pk = m_slh_pk;
+  return addr;
+}
+//----------------------------------------------------------------------------------------------------
+std::string wallet2::get_pq_address_str() const
+{
+  if (!m_pq_keys_ready)
+    return std::string();
+  return currency::get_pq_account_address_as_str(get_pq_account_address());
+}
+//----------------------------------------------------------------------------------------------------
+bool wallet2::fill_own_pq_out(currency::tx_out_pq& out, uint64_t amount) const
+{
+  if (!m_pq_keys_ready || amount == 0)
+    return false;
+  return currency::fill_tx_out_pq(out, amount, m_account.get_public_address().spend_public_key, m_slh_pk);
+}
+//----------------------------------------------------------------------------------------------------
+bool wallet2::migrate_to_pq(uint64_t amount, currency::tx_out_pq& out)
+{
+  if (!ensure_pq_keys())
+    return false;
+  return fill_own_pq_out(out, amount);
 }
 //----------------------------------------------------------------------------------------------------
 void wallet2::assign_account(const currency::account_base& acc)
@@ -3431,6 +3483,7 @@ void wallet2::assign_account(const currency::account_base& acc)
   init_log_prefix();
   if (m_account.is_watch_only())
     m_watch_only = true;
+  ensure_pq_keys();
 }
 //----------------------------------------------------------------------------------------------------
 void wallet2::generate(const std::wstring& path, const std::string& pass, bool auditable_wallet)
@@ -3442,6 +3495,7 @@ void wallet2::generate(const std::wstring& path, const std::string& pass, bool a
   m_password = pass;
   m_account.generate(auditable_wallet);
   init_log_prefix();
+  ensure_pq_keys();
   boost::system::error_code ignored_ec;
   THROW_IF_TRUE_WALLET_EX(boost::filesystem::exists(m_wallet_file, ignored_ec), error::file_exists, epee::string_encoding::convert_to_ansii(m_wallet_file));
   if (m_watch_only && !auditable_wallet)

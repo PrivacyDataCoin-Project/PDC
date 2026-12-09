@@ -25,16 +25,20 @@
 #define CURRENCY_PUBLIC_INTEG_ADDRESS_V2_BASE58_PREFIX  0x3377 // integrated addresses start with 'iP' (new format; distinct tag like Zano V1+0x80)
 #define CURRENCY_PUBLIC_AUDITABLE_ADDRESS_BASE58_PREFIX 0x54c7 // auditable addresses start with 'aPx'
 #define CURRENCY_PUBLIC_AUDITABLE_INTEG_ADDRESS_BASE58_PREFIX 0x1d87c9 // auditable integrated addresses start with 'aiPX'
+#define CURRENCY_PUBLIC_PQ_ADDRESS_BASE58_PREFIX        0x1c89   // hybrid PQ addresses (distinct tag; not classical-compatible)
 
 // Classic vs new-format integrated addresses share the text prefix "iP" but must use distinct
 // numeric tags so decode can choose old (no flags) vs new (with flags) payload layout.
 static_assert(CURRENCY_PUBLIC_INTEG_ADDRESS_BASE58_PREFIX != CURRENCY_PUBLIC_INTEG_ADDRESS_V2_BASE58_PREFIX,
   "integrated address V1/V2 base58 tags must differ");
 #define CURRENCY_MINED_MONEY_UNLOCK_WINDOW              10
-#define CURRENT_TRANSACTION_VERSION                     2
+#define CURRENT_TRANSACTION_VERSION                     3
 #define TRANSACTION_VERSION_INITAL                      0
 #define TRANSACTION_VERSION_PRE_HF4                     1
-#define TRANSACTION_VERSION_POST_HF4                    2 
+#define TRANSACTION_VERSION_POST_HF4                    2
+#define TRANSACTION_VERSION_POST_HF9                    3
+#define CURRENCY_PQ_SLH_SIGNATURE_BYTES                 7856
+#define CURRENCY_PQ_SLH_FEE_PER_INPUT                   ((uint64_t)50000000000) // 0.05 extra per SLH-signed input 
 #define HF1_BLOCK_MAJOR_VERSION                         1
 #define HF3_BLOCK_MAJOR_VERSION                         2
 #define HF3_BLOCK_MINOR_VERSION                         0
@@ -297,6 +301,9 @@ static_assert(CURRENCY_PUBLIC_INTEG_ADDRESS_BASE58_PREFIX != CURRENCY_PUBLIC_INT
 // HF8: force upgraded nodes before PoS strict sequence limit (h>57000).
 #define ZANO_HARDFORK_08_AFTER_HEIGHT                   50000
 #define ZANO_HARDFORK_08_MIN_BUILD_VER                  15
+// HF9 hybrid PQ spend lane: disabled on mainnet until separate approval.
+#define ZANO_HARDFORK_09_AFTER_HEIGHT                   CURRENCY_MAX_BLOCK_NUMBER
+#define ZANO_HARDFORK_09_MIN_BUILD_VER                  20
 #else
 // Testnet
 #define ZANO_HARDFORK_01_AFTER_HEIGHT                   0
@@ -313,6 +320,9 @@ static_assert(CURRENCY_PUBLIC_INTEG_ADDRESS_BASE58_PREFIX != CURRENCY_PUBLIC_INT
 // HF8 before testnet PoS strict sequence limit (h>18000).
 #define ZANO_HARDFORK_08_AFTER_HEIGHT                   15000
 #define ZANO_HARDFORK_08_MIN_BUILD_VER                  11
+// HF9 hybrid PQ spend lane + PoW final-hash hardening (testnet).
+#define ZANO_HARDFORK_09_AFTER_HEIGHT                   16000
+#define ZANO_HARDFORK_09_MIN_BUILD_VER                  20
 #endif
 
 
@@ -325,8 +335,9 @@ static_assert(CURRENCY_PUBLIC_INTEG_ADDRESS_BASE58_PREFIX != CURRENCY_PUBLIC_INT
 #define ZANO_HARDFORK_06                                6
 #define ZANO_HARDFORK_07                                7
 #define ZANO_HARDFORK_08                                8
-#define ZANO_HARDFORKS_TOTAL                            9
-#define ZANO_ACTIVE_HARDFORKS_TOTAL                     9
+#define ZANO_HARDFORK_09_PQ                             9
+#define ZANO_HARDFORKS_TOTAL                            10
+#define ZANO_ACTIVE_HARDFORKS_TOTAL                     10
 
 
 

@@ -15,9 +15,12 @@
 
 #include "common/int-util.h"
 #include "crypto/hash.h"
+#include "crypto/blake2.h"
 #include "currency_core/currency_config.h"
 #include "difficulty.h"
 #include "profile_tools.h"
+
+#include <cstring>
 
 namespace currency {
 
@@ -128,6 +131,29 @@ namespace currency {
       return 0;
     const uint64_t d = difficulty.convert_to<uint64_t>();
     return std::numeric_limits<uint64_t>::max() / d;
+  }
+
+  bool check_pow_hash_hf9(const crypto::hash& rx_hash,
+                          const crypto::hash& header_hash,
+                          uint64_t height,
+                          wide_difficulty_type difficulty)
+  {
+    // Final HF9 predicate replaces the raw RandomARQ MS64 check so expected
+    // work stays ~difficulty (RandomARQ blob/nonce layout unchanged).
+    static const char domain[] = "PDC_POW_HF9";
+    uint8_t msg[sizeof(rx_hash) + sizeof(header_hash) + sizeof(height) + sizeof(domain)];
+    std::memcpy(msg, &rx_hash, sizeof(rx_hash));
+    std::memcpy(msg + sizeof(rx_hash), &header_hash, sizeof(header_hash));
+    std::memcpy(msg + sizeof(rx_hash) + sizeof(header_hash), &height, sizeof(height));
+    std::memcpy(msg + sizeof(rx_hash) + sizeof(header_hash) + sizeof(height), domain, sizeof(domain));
+
+    uint8_t digest[64] = {};
+    if (blake2b(digest, sizeof(digest), msg, sizeof(msg), nullptr, 0) != 0)
+      return false;
+
+    const uint64_t target = difficulty_to_boundary(difficulty);
+    // Most-significant 64 bits of little-endian 512-bit digest: bytes [56..63].
+    return *reinterpret_cast<const uint64_t*>(digest + 56) < target;
   }
 
   void difficulty_to_boundary_long(wide_difficulty_type difficulty, crypto::hash& result)

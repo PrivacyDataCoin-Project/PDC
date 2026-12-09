@@ -536,6 +536,9 @@ namespace currency
   uint64_t get_base_block_reward(uint64_t height);
   bool is_payment_id_size_ok(const payment_id_t& payment_id);
   std::string get_account_address_as_str(const account_public_address& addr);
+  std::string get_pq_account_address_as_str(const pq_account_public_address& addr);
+  bool get_pq_account_address_from_str(pq_account_public_address& addr, const std::string& str);
+  bool is_pq_address_str(const std::string& str);
   std::string get_account_address_and_payment_id_as_str(const account_public_address& addr, const payment_id_t& payment_id);
   bool get_account_address_from_str(account_public_address& addr, const std::string& str);
   bool get_account_address_and_payment_id_from_str(account_public_address& addr, payment_id_t& payment_id, const std::string& str);
@@ -857,6 +860,8 @@ namespace currency
       size_t operator()(const txin_multisig& txin) const  { return tools::get_varint_packed_size(txin.sigs_count + a) + sizeof(crypto::signature) * (txin.sigs_count + a); }
       size_t operator()(const txin_htlc& txin) const      { return tools::get_varint_packed_size(1 + a) + sizeof(crypto::signature) * (1 + a);  }
       size_t operator()(const txin_zc_input& txin) const  { return 97 + tools::get_varint_packed_size(txin.key_offsets.size()) + txin.key_offsets.size() * 32; }
+      // Signatures are embedded in txin_pq; no separate signature vector payload.
+      size_t operator()(const txin_pq& /*txin*/) const    { return 0; }
     };
 
     return boost::apply_visitor(txin_signature_size_visitor(last_input_in_separately_signed_tx ? 1 : 0), tx_in);
@@ -901,6 +906,7 @@ namespace currency
     template<class out_t>
     uint64_t operator()(const out_t&)                 const { return 0; }
     uint64_t operator()(const tx_out_bare& ob)        const { return ob.amount; }
+    uint64_t operator()(const tx_out_pq& op)          const { return op.amount; }
   };
   inline uint64_t get_amount_from_variant(const tx_out_v& out_v)
   {

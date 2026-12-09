@@ -41,6 +41,7 @@
 #include "crypto/range_proofs.h"
 #include "crypto/zarcanum.h"
 #include "crypto/eth_signature.h"
+#include "crypto/pq.h"
 #include "misc_language.h"
 #include "block_flags.h"
 #include "etc_custom_serialization.h"
@@ -343,6 +344,72 @@ namespace currency
     END_BOOST_SERIALIZATION()
   };
 
+  // Hybrid PQ receive address (classical spend PK + SLH-DSA PK). Distinct base58 tag.
+  struct pq_account_public_address
+  {
+    crypto::public_key classical_pk{};
+    crypto::slh_dsa_public_key slh_pk{};
+
+    BEGIN_SERIALIZE_OBJECT()
+      FIELD(classical_pk)
+      FIELD(slh_pk)
+    END_SERIALIZE()
+  };
+
+  // HF9 transparent hybrid PQ output (clear amount). Not stakeable.
+  struct tx_out_pq
+  {
+    tx_out_pq() = default;
+    tx_out_pq(const tx_out_pq&) = default;
+    tx_out_pq& operator=(const tx_out_pq&) = default;
+
+    uint64_t amount = 0;
+    crypto::public_key classical_pk{};
+    crypto::slh_dsa_public_key slh_pk{};
+    crypto::hash script_root{};
+
+    BEGIN_SERIALIZE_OBJECT()
+      VARINT_FIELD(amount)
+      FIELD(classical_pk)
+      FIELD(slh_pk)
+      FIELD(script_root)
+    END_SERIALIZE()
+
+    BEGIN_BOOST_SERIALIZATION()
+      BOOST_SERIALIZE(amount)
+      BOOST_SERIALIZE(classical_pk)
+      BOOST_SERIALIZE(slh_pk)
+      BOOST_SERIALIZE(script_root)
+    END_BOOST_SERIALIZATION()
+  };
+
+  // HF9 hybrid PQ input: classical AND SLH-DSA signatures over the PQ TX digest.
+  struct txin_pq
+  {
+    txin_pq() = default;
+    txin_pq(const txin_pq&) = default;
+    txin_pq& operator=(const txin_pq&) = default;
+
+    uint64_t amount = 0;
+    ref_by_id out_ref{};
+    crypto::signature classical_sig{};
+    crypto::slh_dsa_signature slh_sig{};
+
+    BEGIN_SERIALIZE_OBJECT()
+      VARINT_FIELD(amount)
+      FIELD(out_ref)
+      FIELD(classical_sig)
+      FIELD(slh_sig)
+    END_SERIALIZE()
+
+    BEGIN_BOOST_SERIALIZATION()
+      BOOST_SERIALIZE(amount)
+      BOOST_SERIALIZE(out_ref)
+      BOOST_SERIALIZE(classical_sig)
+      BOOST_SERIALIZE(slh_sig)
+    END_BOOST_SERIALIZATION()
+  };
+
   struct tx_out_zarcanum
   {
     tx_out_zarcanum() {}
@@ -497,9 +564,9 @@ namespace currency
 
 //#pragma pack(pop)
 
-  typedef boost::variant<txin_gen, txin_to_key, txin_multisig, txin_htlc, txin_zc_input> txin_v;
+  typedef boost::variant<txin_gen, txin_to_key, txin_multisig, txin_htlc, txin_zc_input, txin_pq> txin_v;
 
-  typedef boost::variant<tx_out_bare, tx_out_zarcanum> tx_out_v;
+  typedef boost::variant<tx_out_bare, tx_out_zarcanum, tx_out_pq> tx_out_v;
 
 
   struct tx_comment
@@ -1208,6 +1275,8 @@ namespace currency
   bool operator ==(const currency::txin_multisig& a, const currency::txin_multisig& b);
   bool operator ==(const currency::txin_htlc& a, const currency::txin_htlc& b);
   bool operator ==(const currency::txin_zc_input& a, const currency::txin_zc_input& b);
+  bool operator ==(const currency::txin_pq& a, const currency::txin_pq& b);
+  bool operator ==(const currency::tx_out_pq& a, const currency::tx_out_pq& b);
 } // namespace currency
 
 POD_MAKE_HASHABLE(currency, account_public_address);
@@ -1302,6 +1371,10 @@ SET_VARIANT_TAGS(currency::asset_operation_ownership_proof_eth, 52, "asset_opera
 SET_VARIANT_TAGS(crypto::eth_public_key, 60, "eth_public_key");
 //SET_VARIANT_TAGS(crypto::eth_signature, 61, "eth_signature");
 SET_VARIANT_TAGS(currency::dummy, 62, "dummy");
+
+// HF9 hybrid PQ spend lane
+SET_VARIANT_TAGS(currency::txin_pq, 63, "txin_pq");
+SET_VARIANT_TAGS(currency::tx_out_pq, 64, "tx_out_pq");
 
 
 

@@ -321,6 +321,8 @@ simple_wallet::simple_wallet()
   m_cmd_binder.set_handler("sweep_bare_outs", boost::bind(&simple_wallet::sweep_bare_outs, this,ph::_1), "sweep_bare_outs - Transfers all bare unspent outputs to itself. Uses several txs if necessary.");
   
   m_cmd_binder.set_handler("address", boost::bind(&simple_wallet::print_address, this,ph::_1), "Show current wallet public address");
+  m_cmd_binder.set_handler("pq_address", boost::bind(&simple_wallet::print_pq_address, this,ph::_1), "Show hybrid PQ receive address (classical+SLH); distinct encoding, not interchangeable with classical addresses");
+  m_cmd_binder.set_handler("migrate_to_pq", boost::bind(&simple_wallet::migrate_to_pq, this,ph::_1), "migrate_to_pq <amount> - prepare a hybrid PQ output locked to this wallet (HF9 turnstile target)");
   m_cmd_binder.set_handler("integrated_address", boost::bind(&simple_wallet::integrated_address, this,ph::_1), "integrated_address [<payment_id>|<integrated_address] - encodes given payment_id along with wallet's address into an integrated address (random payment_id will be used if none is provided). Decodes given integrated_address into standard address");
   m_cmd_binder.set_handler("show_seed", boost::bind(&simple_wallet::show_seed, this,ph::_1), "Display secret 24 word phrase that could be used to recover this wallet");
   m_cmd_binder.set_handler("spendkey", boost::bind(&simple_wallet::spendkey, this,ph::_1), "Display secret spend key");
@@ -1786,6 +1788,45 @@ void simple_wallet::stop()
 bool simple_wallet::print_address(const std::vector<std::string> &args/* = std::vector<std::string>()*/)
 {
   success_msg_writer() << m_wallet->get_account().get_public_address_str();
+  return true;
+}
+//----------------------------------------------------------------------------------------------------
+bool simple_wallet::print_pq_address(const std::vector<std::string> &args)
+{
+  if (!m_wallet->ensure_pq_keys())
+  {
+    fail_msg_writer() << "PQ keys unavailable (watch-only or derivation failed)";
+    return true;
+  }
+  success_msg_writer() << m_wallet->get_pq_address_str();
+  success_msg_writer() << "(hybrid PQ address — do not paste into classical address fields)";
+  return true;
+}
+//----------------------------------------------------------------------------------------------------
+bool simple_wallet::migrate_to_pq(const std::vector<std::string> &args)
+{
+  if (args.size() != 1)
+  {
+    fail_msg_writer() << "usage: migrate_to_pq <amount>";
+    return true;
+  }
+  uint64_t amount = 0;
+  if (!currency::parse_amount(args[0], amount) || amount == 0)
+  {
+    fail_msg_writer() << "invalid amount";
+    return true;
+  }
+  CONFIRM_WITH_PASSWORD();
+  currency::tx_out_pq out{};
+  if (!m_wallet->migrate_to_pq(amount, out))
+  {
+    fail_msg_writer() << "failed to prepare PQ turnstile output";
+    return true;
+  }
+  success_msg_writer() << "Prepared HF9 PQ output for amount " << currency::print_money(amount)
+    << "; script_root=" << out.script_root
+    << ". Use transfer/construction path after HF9 to publish the turnstile TX.";
+  success_msg_writer() << "PQ address: " << m_wallet->get_pq_address_str();
   return true;
 }
 //----------------------------------------------------------------------------------------------------

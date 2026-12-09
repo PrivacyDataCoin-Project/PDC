@@ -49,6 +49,8 @@ namespace currency
         }
       VARIANT_CASE_CONST(tx_out_zarcanum, o)
         //@#@# TODO obtain info about public burn of native coins in ZC outputs
+      VARIANT_CASE_CONST(tx_out_pq, o)
+        (void)o;
       VARIANT_CASE_THROW_ON_OTHER();        
       VARIANT_SWITCH_END();
     }
@@ -231,6 +233,7 @@ namespace currency
       size_t operator()(const txin_multisig& txin) const  { return tools::get_varint_packed_size(txin.sigs_count + a) + sizeof(crypto::signature) * (txin.sigs_count + a); }
       size_t operator()(const txin_htlc& txin) const      { return tools::get_varint_packed_size(1 + a) + sizeof(crypto::signature) * (1 + a);  }
       size_t operator()(const txin_zc_input& txin) const  { return 96 + tools::get_varint_packed_size(txin.key_offsets.size()) + txin.key_offsets.size() * 32; }
+      size_t operator()(const txin_pq& /*txin*/) const    { return 0; }
     };
 
     return boost::apply_visitor(txin_signature_size_visitor(last_input_in_separately_signed_tx ? 1 : 0), tx_in);

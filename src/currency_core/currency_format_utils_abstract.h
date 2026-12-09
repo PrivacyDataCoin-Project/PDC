@@ -326,6 +326,13 @@ namespace currency
     return (left.height < right.height);
   }
   //---------------------------------------------------------------
+  inline bool compare_variant_by_types(const txin_pq& left, const txin_pq& right)
+  {
+    if (left.out_ref.tx_id != right.out_ref.tx_id)
+      return left.out_ref.tx_id < right.out_ref.tx_id;
+    return left.out_ref.n < right.out_ref.n;
+  }
+  //---------------------------------------------------------------
   template<typename type_with_kimage_t>
   bool compare_variant_by_types(const type_with_kimage_t& left, const type_with_kimage_t& right)
   {

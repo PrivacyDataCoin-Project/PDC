@@ -323,6 +323,7 @@ namespace currency
     bool check_tx_input(const transaction& tx, size_t in_index, const txin_multisig& txin, const crypto::hash& tx_prefix_hash, uint64_t& max_related_block_height)const;
     bool check_tx_input(const transaction& tx, size_t in_index, const txin_htlc& txin, const crypto::hash& tx_prefix_hash, uint64_t& max_related_block_height)const;
     bool check_tx_input(const transaction& tx, size_t in_index, const txin_zc_input& zc_in, const crypto::hash& tx_prefix_hash, uint64_t& max_related_block_height, bool& all_tx_ins_have_explicit_native_asset_ids) const;
+    bool check_tx_input(const transaction& tx, size_t in_index, const txin_pq& pq_in, const crypto::hash& tx_prefix_hash, uint64_t& max_related_block_height) const;
     bool check_tx_inputs(const transaction& tx, const crypto::hash& tx_prefix_hash, uint64_t& max_used_block_height)const;
     bool check_tx_inputs(const transaction& tx, const crypto::hash& tx_prefix_hash) const;
     bool check_tx_inputs(const transaction& tx, const crypto::hash& tx_prefix_hash, uint64_t& max_used_block_height, crypto::hash& max_used_block_id)const;
@@ -730,6 +731,7 @@ namespace currency
     bool is_output_allowed_for_input(const txout_to_key& out_v, const txin_v& in_v) const;
     bool is_output_allowed_for_input(const txout_htlc& out_v, const txin_v& in_v, uint64_t top_minus_source_height) const;
     bool is_output_allowed_for_input(const tx_out_zarcanum& out, const txin_v& in_v) const;
+    bool is_output_allowed_for_input(const tx_out_pq& out, const txin_v& in_v) const;
 
 
 
@@ -917,6 +919,12 @@ namespace currency
           return false;
         }
         TIME_MEASURE_FINISH_PD(tx_check_inputs_loop_scan_outputkeys_loop_handle_output);
+      }
+      VARIANT_CASE_CONST(tx_out_pq, out_pq)
+      {
+        bool r = is_output_allowed_for_input(out_pq, verified_input);
+        CHECK_AND_ASSERT_MES(r, false, "Input and output are incompatible");
+        CHECK_AND_ASSERT_MES(false, false, "tx_out_pq must not be scanned via ring offsets; use txin_pq ref_by_id path");
       }
       VARIANT_CASE_THROW_ON_OTHER();
       VARIANT_SWITCH_END();

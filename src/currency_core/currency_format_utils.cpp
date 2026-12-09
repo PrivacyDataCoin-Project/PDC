@@ -5,6 +5,7 @@
 // Distributed under the MIT/X11 software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 #include <regex>
+#include <cstring>
 #include "include_base_utils.h"
 #include <boost/foreach.hpp>
 #ifndef MOBILE_WALLET_BUILD
@@ -15,6 +16,7 @@ using namespace epee;
 #include "print_fixed_point_helper.h"
 #include "currency_format_utils.h"
 #include "currency_format_utils_transactions.h"
+#include "pq_tx.h"
 #include "serialization/binary_utils.h"
 #include "serialization/stl_containers.h"
 #include "currency_core/currency_config.h"
@@ -296,6 +298,7 @@ namespace currency
     bool r = false;
 
     uint64_t bare_inputs_sum = block_reward_for_miner_tx;
+    uint64_t pq_outs_sum = 0;
     size_t zc_inputs_count = 0;
     for(auto& vin : tx.vin)
     {
@@ -307,9 +310,16 @@ namespace currency
       VARIANT_CASE_CONST(txin_multisig, ms);
         //bare_inputs_sum += ms.amount;
         CHECK_AND_ASSERT_MES(false, false, "unexpected txin_multisig input"); // TODO @#@# check support for multisig inputs
+      VARIANT_CASE_CONST(txin_pq, pqin);
+        bare_inputs_sum += pqin.amount;
       VARIANT_CASE_CONST(txin_zc_input, foo);
         ++zc_inputs_count;
       VARIANT_SWITCH_END();
+    }
+    for (const auto& vout : tx.vout)
+    {
+      if (vout.type() == typeid(tx_out_pq))
+        pq_outs_sum += boost::get<tx_out_pq>(vout).amount;
     }
 
     uint64_t fee = 0;
@@ -322,9 +332,9 @@ namespace currency
       CHECK_AND_ASSERT_MES(ogc.asset_id_blinding_mask_x_amount_sum.is_zero(), false, "it's expected that all asset ids for this tx are obvious and thus explicit"); // because this tx has no ZC inputs => all outs clearly have native asset id
       CHECK_AND_ASSERT_MES(ogc.ao_amount_blinding_mask.is_zero(), false, "asset emmission is not allowed for txs without ZC inputs");
 
-      // (sum(bare inputs' amounts) - fee) * H - sum(outputs' commitments) = lin(G)
+      // (sum(bare inputs' amounts) - fee - pq_outs) * H - sum(outputs' commitments) = lin(G)
 
-      crypto::point_t commitment_to_zero = (crypto::scalar_t(bare_inputs_sum) - crypto::scalar_t(fee)) * currency::native_coin_asset_id_pt - ogc.amount_commitments_sum;
+      crypto::point_t commitment_to_zero = (crypto::scalar_t(bare_inputs_sum) - crypto::scalar_t(fee) - crypto::scalar_t(pq_outs_sum)) * currency::native_coin_asset_id_pt - ogc.amount_commitments_sum;
       crypto::scalar_t secret_x = -ogc.amount_blinding_masks_sum;
 #ifndef NDEBUG
       CHECK_AND_ASSERT_MES(commitment_to_zero == secret_x * crypto::c_point_G, false, "internal error: commitment_to_zero is malformed (G)");
@@ -336,9 +346,9 @@ namespace currency
     {
       // there're ZC inputs => in main balance equation we only need to cancel out X-component, because G-component cancelled out by choosing blinding mask for the last pseudo out amount commitment
 
-      // (sum(bare inputs' amounts) - fee) * H + sum(pseudo out amount commitments) + asset_op_commitment - sum(outputs' commitments) = lin(X)
+      // (sum(bare inputs' amounts) - fee - pq_outs) * H + sum(pseudo out amount commitments) + asset_op_commitment - sum(outputs' commitments) = lin(X)
 
-      crypto::point_t commitment_to_zero = (crypto::scalar_t(bare_inputs_sum) - crypto::scalar_t(fee)) * currency::native_coin_asset_id_pt + ogc.pseudo_out_amount_commitments_sum + (ogc.ao_commitment_in_outputs ? -ogc.ao_amount_commitment : ogc.ao_amount_commitment) - ogc.amount_commitments_sum;
+      crypto::point_t commitment_to_zero = (crypto::scalar_t(bare_inputs_sum) - crypto::scalar_t(fee) - crypto::scalar_t(pq_outs_sum)) * currency::native_coin_asset_id_pt + ogc.pseudo_out_amount_commitments_sum + (ogc.ao_commitment_in_outputs ? -ogc.ao_amount_commitment : ogc.ao_amount_commitment) - ogc.amount_commitments_sum;
       crypto::scalar_t secret_x = ogc.real_in_asset_id_blinding_mask_x_amount_sum - ogc.asset_id_blinding_mask_x_amount_sum;
 
       DBG_VAL_PRINT(bare_inputs_sum);
@@ -631,6 +641,35 @@ namespace currency
   //------------------------------------------------------------------
   bool check_tx_balance(const transaction& tx, const crypto::hash& tx_id, uint64_t additional_inputs_amount_and_fees_for_mining_tx /* = 0 */)
   {
+    // Pure HF9 PQ lane (transparent amounts, hybrid auth).
+    if (tx.version >= TRANSACTION_VERSION_POST_HF9)
+    {
+      bool any_pq_in = false, any_pq_out = false, any_zc_in = false, any_zc_out = false;
+      for (const auto& in : tx.vin)
+      {
+        if (in.type() == typeid(txin_pq)) any_pq_in = true;
+        else if (in.type() == typeid(txin_zc_input)) any_zc_in = true;
+      }
+      for (const auto& out : tx.vout)
+      {
+        if (out.type() == typeid(tx_out_pq)) any_pq_out = true;
+        else if (out.type() == typeid(tx_out_zarcanum)) any_zc_out = true;
+      }
+      if (any_pq_in && any_pq_out && !any_zc_in && !any_zc_out)
+      {
+        uint64_t amount_in = additional_inputs_amount_and_fees_for_mining_tx;
+        uint64_t amount_out = 0;
+        for (const auto& in : tx.vin)
+          amount_in += get_amount_from_variant(in);
+        for (const auto& out : tx.vout)
+          amount_out += get_amount_from_variant(out);
+        CHECK_AND_ASSERT_MES(amount_in >= amount_out, false, "PQ bare balance failed");
+        const uint64_t fee = amount_in - amount_out;
+        CHECK_AND_ASSERT_MES(fee >= TX_MINIMUM_FEE + pq_slh_fee_surcharge(tx), false, "PQ fee below minimum+surcharge");
+        return true;
+      }
+    }
+
     if (tx.version > TRANSACTION_VERSION_PRE_HF4)
     {
       zc_balance_proof balance_proof = AUTO_VAL_INIT(balance_proof);
@@ -641,6 +680,7 @@ namespace currency
 
       size_t zc_inputs_count = 0;
       uint64_t bare_inputs_sum = additional_inputs_amount_and_fees_for_mining_tx;
+      uint64_t pq_outs_sum = 0;
       for(auto& vin : tx.vin)
       {
         VARIANT_SWITCH_BEGIN(vin);
@@ -650,6 +690,8 @@ namespace currency
           bare_inputs_sum += htlc.amount;
         VARIANT_CASE_CONST(txin_multisig, ms);
           bare_inputs_sum += ms.amount;
+        VARIANT_CASE_CONST(txin_pq, pqin);
+          bare_inputs_sum += pqin.amount;
         VARIANT_CASE_CONST(txin_zc_input, foo);
           ++zc_inputs_count;
         VARIANT_SWITCH_END();
@@ -658,9 +700,14 @@ namespace currency
       crypto::point_t outs_commitments_sum = crypto::c_point_0; // TODO: consider adding additional commitments / spends / burns here
       for(auto& vout : tx.vout)
       {
-        CHECK_AND_ASSERT_MES(vout.type() == typeid(tx_out_zarcanum), false, "unexpected type in outs: " << vout.type().name());
-        const tx_out_zarcanum& ozc = boost::get<tx_out_zarcanum>(vout);
-        outs_commitments_sum += crypto::point_t(ozc.amount_commitment); // amount_commitment premultiplied by 1/8
+        VARIANT_SWITCH_BEGIN(vout);
+        VARIANT_CASE_CONST(tx_out_zarcanum, ozc)
+          outs_commitments_sum += crypto::point_t(ozc.amount_commitment); // amount_commitment premultiplied by 1/8
+        VARIANT_CASE_CONST(tx_out_pq, opq)
+          pq_outs_sum += opq.amount;
+        VARIANT_CASE_OTHER()
+          CHECK_AND_ASSERT_MES(false, false, "unexpected type in outs: " << vout.type().name());
+        VARIANT_SWITCH_END();
       }
 
       uint64_t fee = 0;
@@ -668,6 +715,9 @@ namespace currency
 
       CHECK_AND_ASSERT_MES(additional_inputs_amount_and_fees_for_mining_tx == 0 || fee == 0, false, "invalid tx: fee = " << print_money_brief(fee) <<
         ", additional inputs + fees = " << print_money_brief(additional_inputs_amount_and_fees_for_mining_tx));
+
+      if (pq_outs_sum)
+        CHECK_AND_ASSERT_MES(fee >= pq_slh_fee_surcharge(tx), false, "turnstile/PQ fee missing SLH surcharge");
 
       crypto::point_t sum_of_pseudo_out_amount_commitments = crypto::c_point_0;
       // take into account generated/burnt assets
@@ -702,8 +752,9 @@ namespace currency
       outs_commitments_sum.modify_mul8();
       sum_of_pseudo_out_amount_commitments.modify_mul8();
 
-      // (sum(bare inputs' amounts) - fee) * H + sum(pseudo outs commitments for ZC inputs) - sum(outputs' commitments) = lin(X)  OR  = lin(G)
-      crypto::point_t commitment_to_zero = (crypto::scalar_t(bare_inputs_sum) - crypto::scalar_t(fee)) * currency::native_coin_asset_id_pt + sum_of_pseudo_out_amount_commitments - outs_commitments_sum;
+      // Turnstile: clear PQ outs subtract from the H-component like extra fee.
+      // (sum(bare inputs' amounts) - fee - pq_outs) * H + sum(pseudo outs) - sum(zarcanum outs' commitments) = lin(X|G)
+      crypto::point_t commitment_to_zero = (crypto::scalar_t(bare_inputs_sum) - crypto::scalar_t(fee) - crypto::scalar_t(pq_outs_sum)) * currency::native_coin_asset_id_pt + sum_of_pseudo_out_amount_commitments - outs_commitments_sum;
 
       DBG_VAL_PRINT(tx_id);
       DBG_VAL_PRINT(tx_pub_key);
@@ -903,6 +954,39 @@ namespace currency
       CHECK_AND_ASSERT_MES(amount_in >= amount_out, false, "transaction spends (" << print_money_brief(amount_in) << ") more than it has (" << print_money_brief(amount_out) << ")");
       fee = amount_in - amount_out;
       return true;
+    }
+
+    // Pure HF9 PQ lane: clear amounts on both sides.
+    if (tx.version >= TRANSACTION_VERSION_POST_HF9)
+    {
+      bool any_pq = false;
+      bool any_zc = false;
+      for (const auto& in : tx.vin)
+      {
+        if (in.type() == typeid(txin_pq))
+          any_pq = true;
+        else if (in.type() == typeid(txin_zc_input))
+          any_zc = true;
+      }
+      for (const auto& out : tx.vout)
+      {
+        if (out.type() == typeid(tx_out_pq))
+          any_pq = true;
+        else if (out.type() == typeid(tx_out_zarcanum))
+          any_zc = true;
+      }
+      if (any_pq && !any_zc)
+      {
+        uint64_t amount_in = 0;
+        uint64_t amount_out = 0;
+        for (const auto& in : tx.vin)
+          amount_in += get_amount_from_variant(in);
+        for (const auto& out : tx.vout)
+          amount_out += get_amount_from_variant(out);
+        CHECK_AND_ASSERT_MES(amount_in >= amount_out, false, "PQ tx spends more than it has");
+        fee = amount_in - amount_out;
+        return true;
+      }
     }
 
     // tx.version > TRANSACTION_VERSION_PRE_HF4
@@ -3225,6 +3309,8 @@ namespace currency
               outputs_amount += decoded_amount;
           }
         }
+      VARIANT_CASE_CONST(tx_out_pq, op)
+        outputs_amount += op.amount;
       VARIANT_SWITCH_END();
     }
 
@@ -4264,6 +4350,28 @@ namespace currency
     return tools::base58::encode_addr(CURRENCY_PUBLIC_ADDRESS_BASE58_PREFIX, t_serializable_object_to_blob(addr)); // new format PDC address (normal)
   }
   //-----------------------------------------------------------------------
+  std::string get_pq_account_address_as_str(const pq_account_public_address& addr)
+  {
+    return tools::base58::encode_addr(CURRENCY_PUBLIC_PQ_ADDRESS_BASE58_PREFIX, t_serializable_object_to_blob(addr));
+  }
+  //-----------------------------------------------------------------------
+  bool get_pq_account_address_from_str(pq_account_public_address& addr, const std::string& str)
+  {
+    uint64_t prefix = 0;
+    std::string data;
+    if (!tools::base58::decode_addr(str, prefix, data))
+      return false;
+    if (prefix != CURRENCY_PUBLIC_PQ_ADDRESS_BASE58_PREFIX)
+      return false;
+    return ::t_unserializable_object_from_blob(addr, data);
+  }
+  //-----------------------------------------------------------------------
+  bool is_pq_address_str(const std::string& str)
+  {
+    pq_account_public_address stub{};
+    return get_pq_account_address_from_str(stub, str);
+  }
+  //-----------------------------------------------------------------------
   bool is_address_like_wrapped(const std::string& addr)
   {
     if (addr.length() == 42 && addr.substr(0, 2) == "0x")
@@ -4291,6 +4399,12 @@ namespace currency
   bool get_account_address_and_payment_id_from_str(account_public_address& addr, payment_id_t& payment_id, const std::string& str)
   {
     payment_id.clear();
+    // Refuse silent reinterpretation of hybrid PQ addresses as classical.
+    if (is_pq_address_str(str))
+    {
+      LOG_PRINT_L1("Rejecting PQ hybrid address as classical: \"" << str << "\"");
+      return false;
+    }
     blobdata blob;
     uint64_t prefix;
     if (!tools::base58::decode_addr(str, prefix, blob))
@@ -4662,6 +4776,21 @@ namespace currency
       a.etc_details == b.etc_details &&
       a.key_offsets == b.key_offsets &&
       a.k_image     == b.k_image;
+  }
+  bool operator ==(const currency::txin_pq& a, const currency::txin_pq& b)
+  {
+    return a.amount == b.amount
+      && a.out_ref.tx_id == b.out_ref.tx_id
+      && a.out_ref.n == b.out_ref.n
+      && std::memcmp(&a.classical_sig, &b.classical_sig, sizeof(a.classical_sig)) == 0
+      && std::memcmp(&a.slh_sig, &b.slh_sig, sizeof(a.slh_sig)) == 0;
+  }
+  bool operator ==(const currency::tx_out_pq& a, const currency::tx_out_pq& b)
+  {
+    return a.amount == b.amount
+      && a.classical_pk == b.classical_pk
+      && std::memcmp(&a.slh_pk, &b.slh_pk, sizeof(a.slh_pk)) == 0
+      && a.script_root == b.script_root;
   }
   //--------------------------------------------------------------------------------
   boost::multiprecision::uint1024_t get_a_to_b_relative_cumulative_difficulty(const wide_difficulty_type& difficulty_pos_at_split_point,

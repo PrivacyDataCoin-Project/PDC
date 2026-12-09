@@ -363,8 +363,12 @@ namespace currency
       //b.nonce = nonce;
       //access_nonce_in_block_blob(local_blob_data) = b.nonce;
       crypto::hash h = get_block_longhash(local_height, local_blob_data_hash, nonce);
+      const bool hf9 = local_height > ZANO_HARDFORK_09_AFTER_HEIGHT;
+      const bool pow_ok = hf9
+        ? check_pow_hash_hf9(h, local_blob_data_hash, local_height, local_diff)
+        : check_hash_64(h, local_diff);
 
-      if(check_hash_64(h, local_diff))
+      if(pow_ok)
       {
         b.nonce = nonce & 0xffffffffull;
         ++m_config.current_extra_message_index;

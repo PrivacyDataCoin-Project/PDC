@@ -11,10 +11,13 @@ ML-DSA or SLH-DSA could replace selected ordinary authentication signatures afte
 
 **Recommendation:** begin with protocol documentation, reproducible inventory, and research/testnet designs. Do not implement speculative privacy primitives or activate any PQ transaction on mainnet. Maintain legacy verification for historical chain data and develop a migration design only after a complete privacy-preserving transaction construction receives independent cryptographic review.
 
-The `pqc` branch is rebased onto current `master` (3.3.5 build 20) and keeps the wallet-file v4 at-rest hardening, loopback-only wallet RPC guard, and isolated ML-DSA-65 OpenSSL experiment. It also ports Zano `pq_exp`'s experimental SLH-DSA-SHAKE-128s wrapper into `src/crypto/pq.{h,cpp}` and fills the missing low-level Pure SLH-DSA API plus NIST ACVP sigGen coverage. That wrapper is still experimental: it is not a wallet, transaction, address, consensus, PoW or PoS change, and does not claim PQ transaction privacy.
+The `pqc` branch is rebased onto current `master` (3.3.5 build 20) and keeps the wallet-file v4 at-rest hardening, loopback-only wallet RPC guard, and isolated ML-DSA-65 OpenSSL experiment. It also ports Zano `pq_exp`'s experimental SLH-DSA-SHAKE-128s wrapper into `src/crypto/pq.{h,cpp}` and fills the missing low-level Pure SLH-DSA API plus NIST ACVP sigGen coverage.
+
+**HF9 (testnet):** hybrid classical+SLH spend lane (`tx_out_pq` / `txin_pq`), migration turnstile, wallet PQ key derivation + distinct PQ address encoding, and RandomARQ final blake2b_512 PoW check. See [RFC: HF9 hybrid PQ spend](rfc-hf9-hybrid-pq-spend.md). Zarcanum/CLSAG privacy remains classical (explicit residual risk). Mainnet HF9 height stays disabled.
 
 ## Reports
 
+- [RFC: HF9 hybrid PQ spend + PoW hardening](rfc-hf9-hybrid-pq-spend.md)
 - [Executive summary](executive-summary.md)
 - [Cryptographic inventory](cryptographic-inventory.md)
 - [Organization repository inventory](repository-inventory.md)

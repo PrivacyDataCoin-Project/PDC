@@ -605,7 +605,11 @@ namespace
       p_ph->get_context().increment_normal_shares_count();
       m_shares_per_minute.chick();
 
-      if (!check_hash_64(block_pow_hash, m_network_difficulty))
+      const bool hf9 = height > ZANO_HARDFORK_09_AFTER_HEIGHT;
+      const bool network_pow_ok = hf9
+        ? check_pow_hash_hf9(block_pow_hash, m_block_template_header_hash, height, m_network_difficulty)
+        : check_hash_64(block_pow_hash, m_network_difficulty);
+      if (!network_pow_ok)
       {
         // work is enough for worker difficulty, but not enough for network difficulty -- it's okay, move on!
         LP_CC_WORKER_GREEN(p_ph->get_context(), "share found for worker difficulty " << worker_difficulty
