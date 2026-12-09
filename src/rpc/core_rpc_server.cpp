@@ -20,7 +20,7 @@ using namespace epee;
 
 #include <set>
 #include <algorithm>
-#include <picojson/picojson.h>
+#include <vector>
 #include "zmq_wallet_rpc.h"
 
 
@@ -31,6 +31,267 @@ namespace currency
     const command_line::arg_descriptor<std::string> arg_rpc_bind_ip    ("rpc-bind-ip", "", "127.0.0.1");
     const command_line::arg_descriptor<std::string> arg_rpc_bind_port  ("rpc-bind-port", "", std::to_string(RPC_DEFAULT_PORT));
     const command_line::arg_descriptor<bool> arg_rpc_ignore_status     ("rpc-ignore-offline", "Let rpc calls despite online/offline status");
+
+    enum class json_request_kind { object, not_object, malformed, too_deep };
+
+    bool json_hex(char c)
+    {
+      return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+    }
+
+    bool json_read_string(const std::string& in, size_t& i)
+    {
+      const size_t n = in.size();
+      if (i >= n || in[i] != '"')
+        return false;
+      ++i;
+      while (i < n)
+      {
+        const unsigned char c = static_cast<unsigned char>(in[i++]);
+        if (c == '"')
+          return true;
+        if (c < 0x20)
+          return false;
+        if (c != '\\')
+          continue;
+        if (i >= n)
+          return false;
+        const char escaped = in[i++];
+        switch (escaped)
+        {
+        case '"': case '\\': case '/': case 'b': case 'f': case 'n': case 'r': case 't':
+          break;
+        case 'u':
+          for (int k = 0; k < 4; ++k)
+          {
+            if (i >= n || !json_hex(in[i++]))
+              return false;
+          }
+          break;
+        default:
+          return false;
+        }
+      }
+      return false;
+    }
+
+    bool json_read_number(const std::string& in, size_t& i)
+    {
+      const size_t n = in.size();
+      if (i < n && in[i] == '-')
+        ++i;
+      if (i >= n || in[i] < '0' || in[i] > '9')
+        return false;
+      if (in[i] == '0')
+        ++i;
+      else
+        while (i < n && in[i] >= '0' && in[i] <= '9')
+          ++i;
+      if (i < n && in[i] == '.')
+      {
+        ++i;
+        if (i >= n || in[i] < '0' || in[i] > '9')
+          return false;
+        while (i < n && in[i] >= '0' && in[i] <= '9')
+          ++i;
+      }
+      if (i < n && (in[i] == 'e' || in[i] == 'E'))
+      {
+        ++i;
+        if (i < n && (in[i] == '+' || in[i] == '-'))
+          ++i;
+        if (i >= n || in[i] < '0' || in[i] > '9')
+          return false;
+        while (i < n && in[i] >= '0' && in[i] <= '9')
+          ++i;
+      }
+      return true;
+    }
+
+    bool json_literal(const std::string& in, size_t& i, const char* literal)
+    {
+      const size_t len = std::char_traits<char>::length(literal);
+      if (in.compare(i, len, literal) != 0)
+        return false;
+      if (i + len < in.size())
+      {
+        const unsigned char next = static_cast<unsigned char>(in[i + len]);
+        if ((next >= '0' && next <= '9') || (next >= 'A' && next <= 'Z') ||
+            (next >= 'a' && next <= 'z') || next == '_')
+          return false;
+      }
+      i += len;
+      return true;
+    }
+
+    // Non-recursive structural check. epee then parses the object once.
+    json_request_kind inspect_json_request(const std::string& in)
+    {
+      const size_t n = in.size();
+      size_t i = 0;
+      auto skip_ws = [&]()
+      {
+        while (i < n)
+        {
+          const char c = in[i];
+          if (c != ' ' && c != '\t' && c != '\r' && c != '\n')
+            break;
+          ++i;
+        }
+      };
+
+      enum class phase { value, key, colon, after_object, after_array, done };
+      struct level { bool object; bool value_seen; };
+      std::vector<level> stack;
+      stack.reserve(8);
+      phase state = phase::value;
+      bool top_is_object = false;
+
+      auto finish_value = [&]()
+      {
+        if (stack.empty())
+        {
+          state = phase::done;
+          return;
+        }
+        stack.back().value_seen = true;
+        state = stack.back().object ? phase::after_object : phase::after_array;
+      };
+      auto close_container = [&]() -> bool
+      {
+        if (stack.empty())
+          return false;
+        stack.pop_back();
+        if (stack.empty())
+          state = phase::done;
+        else
+        {
+          stack.back().value_seen = true;
+          state = stack.back().object ? phase::after_object : phase::after_array;
+        }
+        return true;
+      };
+
+      while (state != phase::done)
+      {
+        skip_ws();
+        if (i >= n)
+          return json_request_kind::malformed;
+        const char c = in[i];
+        switch (state)
+        {
+        case phase::value:
+          if (c == '{' || c == '[')
+          {
+            const bool object = c == '{';
+            if (stack.empty())
+              top_is_object = object;
+            if (stack.size() >= zmq_wallet_rpc::max_json_depth)
+              return json_request_kind::too_deep;
+            stack.push_back(level{object, false});
+            state = object ? phase::key : phase::value;
+            ++i;
+          }
+          else if (c == ']' && !stack.empty() && !stack.back().object && !stack.back().value_seen)
+          {
+            ++i;
+            if (!close_container())
+              return json_request_kind::malformed;
+          }
+          else if (c == '"')
+          {
+            if (!json_read_string(in, i))
+              return json_request_kind::malformed;
+            finish_value();
+          }
+          else if (c == '-' || (c >= '0' && c <= '9'))
+          {
+            if (!json_read_number(in, i))
+              return json_request_kind::malformed;
+            finish_value();
+          }
+          else if (c == 't')
+          {
+            if (!json_literal(in, i, "true"))
+              return json_request_kind::malformed;
+            finish_value();
+          }
+          else if (c == 'f')
+          {
+            if (!json_literal(in, i, "false"))
+              return json_request_kind::malformed;
+            finish_value();
+          }
+          else if (c == 'n')
+          {
+            if (!json_literal(in, i, "null"))
+              return json_request_kind::malformed;
+            finish_value();
+          }
+          else
+            return json_request_kind::malformed;
+          break;
+        case phase::key:
+          if (c == '}' && !stack.empty() && !stack.back().value_seen)
+          {
+            ++i;
+            if (!close_container())
+              return json_request_kind::malformed;
+          }
+          else if (c == '"')
+          {
+            if (!json_read_string(in, i))
+              return json_request_kind::malformed;
+            state = phase::colon;
+          }
+          else
+            return json_request_kind::malformed;
+          break;
+        case phase::colon:
+          if (c != ':')
+            return json_request_kind::malformed;
+          ++i;
+          state = phase::value;
+          break;
+        case phase::after_object:
+          if (c == ',')
+          {
+            ++i;
+            state = phase::key;
+          }
+          else if (c == '}')
+          {
+            ++i;
+            if (!close_container())
+              return json_request_kind::malformed;
+          }
+          else
+            return json_request_kind::malformed;
+          break;
+        case phase::after_array:
+          if (c == ',')
+          {
+            ++i;
+            state = phase::value;
+          }
+          else if (c == ']')
+          {
+            ++i;
+            if (!close_container())
+              return json_request_kind::malformed;
+          }
+          else
+            return json_request_kind::malformed;
+          break;
+        case phase::done:
+          break;
+        }
+      }
+      skip_ws();
+      if (i != n || !stack.empty())
+        return json_request_kind::malformed;
+      return top_is_object ? json_request_kind::object : json_request_kind::not_object;
+    }
   }
   //-----------------------------------------------------------------------------------
   void core_rpc_server::init_options(boost::program_options::options_description& desc)
@@ -106,7 +367,7 @@ namespace currency
         "/sendrawtransaction", "/force_relay", "/start_mining", "/stop_mining"
       };
       if (restricted && writes.count(operation.uri))
-        return reject(403, "Operation blocked by --restricted-zmq-rpc; remove this flag on a trusted daemon endpoint to allow transaction submission and mining");
+        return reject(403, "Operation blocked by --restricted-zmq-rpc; remove this flag on a trusted loopback daemon endpoint to allow transaction submission and mining. Non-loopback binds stay restricted");
       if (!reads.count(operation.uri) && !writes.count(operation.uri))
         return reject(403, "Wallet RPC operation unavailable");
 
@@ -159,14 +420,19 @@ namespace currency
       LOG_PRINT_L1("ZMQ RPC rejected request: " << message);
       return epee::serialization::store_t_to_json(error);
     };
-    picojson::value document;
-    std::string parse_error;
-    const auto end = picojson::parse(document, request.begin(), request.end(), &parse_error);
-    if (!parse_error.empty() || !std::all_of(end, request.end(), [](char c)
-        { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }))
+    if (request.size() > zmq_wallet_rpc::max_json_request_size)
+      return fail(-32600, "JSON-RPC request exceeds 1 MiB");
+    switch (inspect_json_request(request))
+    {
+    case json_request_kind::malformed:
       return fail(-32700, "Parse error");
-    if (!document.is<picojson::object>())
+    case json_request_kind::too_deep:
+      return fail(-32700, "JSON nesting exceeds 32");
+    case json_request_kind::not_object:
       return fail(-32600, "Invalid Request");
+    case json_request_kind::object:
+      break;
+    }
     if (!storage.load_from_json(request))
       return fail(-32600, "Unsupported request values");
     storage.get_value("id", error.id, nullptr);

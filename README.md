@@ -19,7 +19,7 @@ Versions below are the ones used by the current release CI (the Linux AppImage, 
 | [CMake](https://cmake.org/download/) | 3.16 or newer | `CMakeLists.txt` requires 3.16 |
 | [Boost](https://www.boost.org/users/download/) | **1.84.0** | static libraries, `runtime-link=static` when `STATIC=TRUE`. Components: system, filesystem, thread, date_time, chrono, regex, serialization, atomic, program_options, locale, timer, log |
 | [OpenSSL](https://www.openssl.org/source/) | **3.5.8** on Linux and Windows, **3.5.7** on macOS | static (`no-shared`) in release CI |
-| [libzmq](https://github.com/zeromq/libzmq) (*optional*) | **4.3.5**, pinned submodule | built statically from `contrib/zeromq` when `ENABLE_ZMQ=ON`; no system libzmq required |
+| [libzmq](https://github.com/zeromq/libzmq) (*optional*) | **4.3.5**, pinned submodule | built statically from `contrib/zeromq` when `ENABLE_ZMQ=ON`; no system libzmq required. **libzmq is MPL-2.0** (see `contrib/zeromq/LICENSE`); that license is separate from PDC's MIT license |
 | [Qt](https://download.qt.io/archive/qt/6.8/6.8.3/) (*GUI only*) | **6.8.3** | modules: Widgets, WebEngine, WebChannel, PrintSupport, plus WebEngine's `qtpositioning` and `qtserialport`. CMake still accepts Qt 5 if `Qt5WebEngineWidgets` is found; release builds do not use it |
 
 Note:\

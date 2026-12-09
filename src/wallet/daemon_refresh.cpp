@@ -1,3 +1,10 @@
+// Copyright (c) 2026 PrivacyDataCoin Project
+//
+// Optional ZeroMQ support. The request/reply and PUB topic layout follows the
+// daemon interfaces of the Monero and Zano projects; the implementation is PDC's.
+// Distributed under the MIT/X11 software license, see the accompanying
+// file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+
 #include "include_base_utils.h"
 #include "daemon_refresh.h"
 

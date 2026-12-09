@@ -68,6 +68,7 @@ endif()
 add_subdirectory(miniupnp/miniupnpc)
 
 if(ENABLE_ZMQ)
+  # libzmq is MPL-2.0, not PDC's MIT license. The submodule tree keeps its own LICENSE.
   if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/zeromq/CMakeLists.txt")
     message(FATAL_ERROR "ZeroMQ submodule missing; run: git submodule update --init contrib/zeromq")
   endif()

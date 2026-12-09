@@ -22,6 +22,8 @@ CMake builds and links the vendored static library on all supported desktop
 platforms. No system libzmq, cppzmq, pkg-config, or libsodium installation is
 required. Optional libzmq transports, CURVE, upstream tests, tools, and docs are
 disabled; PDC's own tests remain controlled by PDC's `BUILD_TESTS` option.
+libzmq itself remains under the Mozilla Public License 2.0 (`contrib/zeromq/LICENSE`);
+linking it does not relicense PDC's MIT code.
 Recursive clones and the existing recursive CI checkout initialize this submodule
 alongside the other dependencies.
 
@@ -37,11 +39,11 @@ Options are also accepted in the daemon configuration file, without the `--`:
 | Option | Default | Meaning |
 |---|---|---|
 | `zmq-rpc-bind-port` | `0` | RPC TCP port; zero disables request/reply |
-| `zmq-rpc-bind-ip` | `127.0.0.1` | IPv4 literal only (PDC has no IPv6 stack) |
-| `zmq-pub` | none | Publication endpoint; repeat for multiple endpoints |
+| `zmq-rpc-bind-ip` | `127.0.0.1` | IPv4 literal only. IPv6, including `::1` and `fe80::`, is rejected |
+| `zmq-pub` | none | Publication endpoint; repeat for multiple endpoints. IPv6 endpoints are rejected |
 | `no-zmq` | false | Overrides both interfaces |
-| `restricted-zmq-rpc` | false | Restricts ZMQ RPC to the read-only methods below |
-| `confirm-zmq-rpc-external-bind` | false | Required for non-loopback RPC binds |
+| `restricted-zmq-rpc` | false on loopback; forced on any non-loopback bind | Restricts ZMQ RPC to the read-only methods below |
+| `confirm-zmq-rpc-external-bind` | false | Required to bind RPC outside loopback. Restricted mode is still forced |
 
 Use explicit ports for either network; example ports above are not reserved or
 automatically selected by PDC. PUB can run without request/reply and vice versa.
@@ -49,17 +51,28 @@ Endpoint bind failures are fatal startup errors.
 
 **Neither interface provides encryption or authentication.** Keep endpoints on
 loopback, or use firewall restrictions and an SSH tunnel to trusted clients.
-External RPC requires explicit confirmation, even in restricted mode. PUB exposes
-public blockchain and accepted mempool data. It does not publish private wallet
-data or transactions kept only for block processing.
+External RPC requires explicit confirmation. Any non-loopback RPC bind is forced
+into restricted mode; `--restricted-zmq-rpc` cannot be turned off for that bind.
+`ZMQ_IPV6` is left disabled. Bracketed and bare IPv6 endpoints are rejected with
+an error before bind, including forms such as `tcp://fe80::1:port` and `tcp://::1:port`
+that do not contain `://[`. `127.0.0.1` and `localhost` clients continue to work
+against an IPv4 loopback socket. PUB exposes public blockchain and accepted
+mempool data. It does not publish private wallet data or transactions kept only
+for block processing.
 
 ## Simplewallet synchronization over ZMQ
 
-With `ENABLE_ZMQ=ON`, simplewallet defaults to ZMQ for initial synchronization,
-subsequent block/transaction retrieval, and mempool scanning in both the
-interactive console and wallet-RPC mode. The existing wallet RPC codecs,
-block processing, and validation are reused; the data travels over ZMQ REQ/REP,
-not HTTP. There is **no automatic HTTP fallback**.
+HTTP stays the daemon data transport by default, including builds with
+`ENABLE_ZMQ=ON`. A default wallet therefore still syncs with a default daemon
+and with public HTTP nodes. ZMQ is used only when requested explicitly:
+
+* `--daemon-transport zmq`
+* `--daemon-address tcp://host:port`
+* `--daemon-zmq-rpc tcp://host:port`
+
+The existing wallet RPC codecs, block processing, and validation are reused;
+the data travels over ZMQ REQ/REP, not HTTP. There is **no automatic HTTP
+fallback** once ZMQ is selected.
 
 The wallet also subscribes to
 `json-minimal-chain_main:` and `json-minimal-txpool_add:` at
@@ -69,6 +82,7 @@ ZMQ request/reply must also be enabled on the daemon for synchronization.
 
 ```sh
 build/src/simplewallet --wallet-file my.wallet \
+  --daemon-transport zmq \
   --daemon-address tcp://127.0.0.1:19112 \
   --daemon-zmq-pub tcp://127.0.0.1:19113
 ```
@@ -80,14 +94,15 @@ the default RPC endpoint is then `tcp://<host>:19112`, not the HTTP port.
 `--daemon-zmq-pub` independently overrides the PUB endpoint. Only IPv4/hostname
 TCP ZMQ endpoints are supported (IPv6 is not implemented in PDC).
 
-To explicitly use the previous HTTP data transport:
+HTTP remains the default, including when the daemon address is omitted
+(`http://localhost:<rpc-port>`):
 
 ```sh
 build/src/simplewallet --wallet-file my.wallet \
-  --daemon-transport http --daemon-address http://127.0.0.1:19211
+  --daemon-address http://127.0.0.1:19211
 ```
 
-Builds without ZMQ support retain HTTP as their default; explicitly requesting
+Builds without ZMQ support keep that HTTP default; explicitly requesting
 `--daemon-transport zmq` in such a build reports an error. PUB payloads are only
 refresh hints and never directly modify wallet state. Wallet transaction relay
 privacy/Tor settings are unchanged by selection of the synchronization transport.
@@ -194,15 +209,17 @@ Read-only routes available in restricted mode:
 Unrestricted mode additionally supports `/sendrawtransaction`, `/force_relay`,
 `/start_mining`, and `/stop_mining`; other legacy routes are not exposed.
 Restricted mode permits wallet synchronization but not transaction submission
-or staking/block submission. Remove the restricted flag only on a trusted,
-appropriately firewalled RPC endpoint when those write operations are needed.
+or staking/block submission. On loopback, remove the restricted flag only when
+those write operations are needed. A non-loopback bind stays restricted.
 Blocked writes report code `403` with the `--restricted-zmq-rpc` flag and guidance
 to remove it on a trusted endpoint. Wallets surface this daemon rejection rather
 than reporting a lost connection.
 Wallet RPC transfer failures with code `-4` report the wallet error code when
 available, or the exception description otherwise, rather than an empty message.
 
-Requests are limited to 16 MiB and replies to 64 MiB. Block synchronization
+JSON-RPC requests are limited to 1 MiB and 32 levels of nesting. A non-recursive
+scan enforces those limits, then the epee JSON reader parses the object once.
+Binary wallet RPC frames stay limited to 16 MiB and replies to 64 MiB. Block synchronization
 batches are shortened to fit; the next request resumes from the returned chain
 history, without changing block contents. An individual block or another
 operation's response that exceeds the limit returns `413` explicitly.
@@ -268,14 +285,19 @@ to trigger RPC refreshes, but must retain catch-up/recovery logic.
 Do not assume a total ordering between concurrently processed chain and pool
 events.
 
-One worker owns all ZMQ sockets. Core callbacks enqueue notifications without
-waiting for subscribers. The application queue is limited to 32 MiB, individual
+One worker owns all ZMQ sockets. Core callbacks only copy the committed blocks
+(and the difficulty snapshot) or the pool transaction under the caller's lock.
+Canonical blobs and hex are built on the ZMQ thread, so enabling PUB does not
+serialize every block while the pool lock is held during initial sync.
+The application queue is limited to 32 MiB, individual
 notifications/incoming request frames to 16 MiB, and socket high-water marks to
 1,000 messages.
 Oversized incoming frames are disconnected by libzmq. Oversized notifications
 and application-queue overflow drop the affected event and log a resynchronization
-warning; blockchain processing continues. Unexpected transport failures are
-logged and request daemon shutdown rather than silently abandoning the service.
+warning; blockchain processing continues. A handler exception or a failed RPC
+reply is logged and, when a reply can still be written, returned as JSON-RPC
+`-32603`. That does not stop the daemon. Only context and socket failures
+(poll, receive, or a dead context) are logged and request daemon shutdown.
 Normal shutdown stops ZMQ before core deinitialization and discards pending
 notifications without waiting for disconnected clients.
 

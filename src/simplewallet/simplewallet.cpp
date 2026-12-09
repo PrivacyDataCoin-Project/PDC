@@ -134,7 +134,7 @@ namespace
   const command_line::arg_descriptor<std::string>   arg_daemon_host  ("daemon-host", "Use daemon instance at host <arg> instead of localhost", "");
   const command_line::arg_descriptor<std::string>   arg_daemon_zmq_pub("daemon-zmq-pub", "Daemon ZMQ PUB endpoint (default: tcp://<daemon-host>:19113)", "");
   const command_line::arg_descriptor<std::string>   arg_daemon_zmq_rpc("daemon-zmq-rpc", "Daemon ZMQ request/reply endpoint (default: tcp://<daemon-host>:19112)", "");
-  const command_line::arg_descriptor<std::string>   arg_daemon_transport("daemon-transport", "Daemon data transport: zmq or http (no automatic HTTP fallback)", tools::zmq_rpc_available() ? "zmq" : "http");
+  const command_line::arg_descriptor<std::string>   arg_daemon_transport("daemon-transport", "Daemon data transport: http (default) or zmq. ZMQ is used only when requested via this option, a tcp:// daemon address, or --daemon-zmq-rpc", "http");
   const command_line::arg_descriptor<bool>          arg_no_daemon_zmq("no-daemon-zmq", "Disable ZMQ notifications; poll using the selected daemon data transport");
   const command_line::arg_descriptor<std::string>   arg_password  ("password", "Wallet password");
   const command_line::arg_descriptor<std::string>   arg_password_file ("password-file", "Read wallet password from file (preferred for daemons; avoids argv exposure)");
@@ -167,11 +167,17 @@ namespace
   void configure_daemon_transport(const po::variables_map& vm, tools::wallet2& wallet,
     const std::string& daemon_address, bool offline)
   {
-    const auto mode = command_line::get_arg(vm, arg_daemon_transport);
+    std::string mode = command_line::get_arg(vm, arg_daemon_transport);
+    // The option default is HTTP even when ZMQ is compiled in. A tcp:// daemon
+    // address or an explicit --daemon-zmq-rpc is an explicit ZMQ request.
+    if (vm[arg_daemon_transport.name].defaulted() &&
+        (daemon_address.compare(0, 6, "tcp://") == 0 ||
+         !command_line::get_arg(vm, arg_daemon_zmq_rpc).empty()))
+      mode = "zmq";
     if (mode != "zmq" && mode != "http")
       throw std::invalid_argument("--daemon-transport must be zmq or http");
     if (mode == "http" && daemon_address.compare(0, 6, "tcp://") == 0)
-      throw std::invalid_argument("HTTP transport requires an HTTP daemon address");
+      throw std::invalid_argument("HTTP transport requires an HTTP daemon address; pass --daemon-transport zmq to use a tcp:// endpoint");
     if (offline)
       return;
     if (mode == "zmq")
@@ -182,10 +188,10 @@ namespace
       endpoint = tools::daemon_refresh::endpoint_for_daemon(daemon_address, endpoint, 19112);
       wallet.set_core_proxy(std::make_shared<tools::default_http_core_proxy>(
         tools::make_zmq_rpc_transport(endpoint)));
-      LOG_PRINT_L0("Wallet daemon data transport: ZMQ at " << endpoint << " (HTTP fallback disabled)");
+      LOG_PRINT_L0("Wallet daemon data transport: ZMQ at " << endpoint << " (no HTTP fallback)");
     }
     else
-      LOG_PRINT_L0("Wallet daemon data transport: HTTP (explicitly selected or ZMQ not compiled in)");
+      LOG_PRINT_L0("Wallet daemon data transport: HTTP");
   }
 
   template<class Request, class Response>
