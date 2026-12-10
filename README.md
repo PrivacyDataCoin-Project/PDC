@@ -19,11 +19,21 @@ Versions below are the ones used by the current release CI (the Linux AppImage, 
 | [CMake](https://cmake.org/download/) | 3.16 or newer | `CMakeLists.txt` requires 3.16 |
 | [Boost](https://www.boost.org/users/download/) | **1.84.0** | static libraries, `runtime-link=static` when `STATIC=TRUE`. Components: system, filesystem, thread, date_time, chrono, regex, serialization, atomic, program_options, locale, timer, log |
 | [OpenSSL](https://www.openssl.org/source/) | **3.5.8** on Linux and Windows, **3.5.7** on macOS | static (`no-shared`) in release CI |
+| [libzmq](https://github.com/zeromq/libzmq) | **4.3.5**, pinned submodule | release CI builds with `-DENABLE_ZMQ=ON` and links **static** `libzmq` from `contrib/zeromq` (no system libzmq). Local builds default to OFF unless you pass the same flag. **libzmq is MPL-2.0** (see `contrib/zeromq/LICENSE`); that license is separate from PDC's MIT license |
 | [Qt](https://download.qt.io/archive/qt/6.8/6.8.3/) (*GUI only*) | **6.8.3** | modules: Widgets, WebEngine, WebChannel, PrintSupport, plus WebEngine's `qtpositioning` and `qtserialport`. CMake still accepts Qt 5 if `Qt5WebEngineWidgets` is found; release builds do not use it |
 
 Note:\
 [*server version*] denotes steps required for building command-line tools (`pdcd`, `simplewallet`, `connectivity_tool`).\
 [*GUI version*] denotes steps required for building the `Pdc` executable.
+
+Release platform workflows (Linux, Windows, macOS) pass `-DENABLE_ZMQ=ON`, so
+shipped `pdcd` / `simplewallet` include daemon ZeroMQ RPC, PUB subscriptions,
+and wallet ZMQ transport. Interfaces stay disabled at runtime until you set
+ports/endpoints (defaults: ZMQ RPC port `0`, no PUB). Local builds still
+default to OFF; add `-DENABLE_ZMQ=ON` to match release CI. See
+[ZeroMQ interfaces](docs/ZMQ.md) for configuration, payloads, and delivery
+guarantees. Clone with `--recursive` (or `git submodule update --init contrib/zeromq`)
+so the vendored libzmq tree is present.
 
 <br />
 
@@ -132,6 +142,7 @@ For instance, by adding the following lines to `~/.bashrc`
    [*server version*]
 
        cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSTATIC=TRUE -DBUILD_GUI=FALSE \
+         -DENABLE_ZMQ=ON \
          -DBOOST_ROOT="$BOOST_ROOT" -DBOOST_LIBRARYDIR="$BOOST_LIBRARYDIR" \
          -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR" -DOPENSSL_USE_STATIC_LIBS=TRUE
        cmake --build build --parallel --target daemon simplewallet connectivity_tool
@@ -141,6 +152,7 @@ For instance, by adding the following lines to `~/.bashrc`
    [*GUI version*]
 
        cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSTATIC=TRUE -DBUILD_GUI=TRUE \
+         -DENABLE_ZMQ=ON \
          -DBOOST_ROOT="$BOOST_ROOT" -DBOOST_LIBRARYDIR="$BOOST_LIBRARYDIR" \
          -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT_DIR" -DOPENSSL_USE_STATIC_LIBS=TRUE \
          -DCMAKE_PREFIX_PATH="$QT_PREFIX_PATH"
@@ -163,7 +175,7 @@ On a machine without FUSE: `APPIMAGE_EXTRACT_AND_RUN=1 ./pdc-linux-x64-gui-*.App
 <br />
 
 ### Windows
-Recommended OS version: Windows 11 x64. Release CI runs on `windows-2022` with MSVC 2022.
+Recommended OS version: Windows 11 x64. Release CI runs on `windows-2022` with MSVC 2022 and `-DENABLE_ZMQ=ON` (static libzmq from the submodule).
 1. Install the same dependency versions as Linux, with the Windows CI pins: Boost **1.84.0** (static libs, shared CRT), OpenSSL **3.5.8** (static libs, shared CRT), Qt **6.8.3** (MSVC 2022 x64, WebEngine), CMake 3.16 or newer.
 2. Edit paths in `utils/configure_local_paths.cmd`.
 3. Run one of `utils/configure_win64_msvsNNNN_gui.cmd` according to your MSVC version.
@@ -180,10 +192,10 @@ In order to correctly deploy Qt GUI application, you also need to do the followi
 <br />
 
 ### macOS
-Release CI uses Boost **1.84.0**, OpenSSL **3.5.7**, and Qt **6.8.3** (WebEngine). The GUI deployment target is macOS 12.0.
+Release CI uses Boost **1.84.0**, OpenSSL **3.5.7**, and Qt **6.8.3** (WebEngine), with `-DENABLE_ZMQ=ON`. The GUI deployment target is macOS 12.0.
 1. Install those prerequisites.
 2. Set environment variables as stated in `utils/macosx_build_config.command`.
-3.  `mkdir build` <br> `cd build` <br> `cmake ..` <br> `make`
+3.  `mkdir build` <br> `cd build` <br> `cmake -DENABLE_ZMQ=ON ..` <br> `make`
 
 To build GUI application:
 
