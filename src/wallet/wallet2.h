@@ -166,6 +166,18 @@ namespace tools
     // variables that should be part of state data object but should not be stored during serialization
     mutable std::atomic<bool> m_whitelist_updated = false;
     //===============================================================
+    // #739: remove legacy height-0 (unconfirmed) payments left over from wallet versions < 169
+    void migrate_unconfirmed_payments()
+    {
+      for (auto it = m_payments.begin(); it != m_payments.end(); )
+      {
+        if (it->second.m_block_height == 0)
+          it = m_payments.erase(it);
+        else
+          ++it;
+      }
+    }
+
     template <class t_archive>
     inline void serialize(t_archive &a, const unsigned int ver)
     {
@@ -222,6 +234,10 @@ namespace tools
       a & m_unconfirmed_txs;
       a & m_unconfirmed_multisig_transfers;
       a & m_payments;
+      // #739: wallet versions < 169 could persist unconfirmed (height==0) payments in m_payments.
+      // Drop those legacy entries when loading an older wallet file.
+      if (t_archive::is_loading::value && ver < 169)
+        migrate_unconfirmed_payments();
       a & m_transfer_history;
       a & m_unconfirmed_in_transfers;
       a & m_contracts;
@@ -617,6 +633,17 @@ namespace tools
     bool scan_pos(mining_context& cxt, std::atomic<bool>& stop, idle_condition_cb_t idle_condition_cb, const currency::core_runtime_config &runtime_config);
     bool fill_mining_context(mining_context& ctx);
     
+    void set_tids_to_be_only_used_in_the_next_transfer(const std::vector<uint64_t>& tids)
+    {
+      // Restrict the free-transfers cache to the given transfer ids for the next
+      // select_transfers/prepare_free_transfers_cache call. An empty list clears
+      // the restriction. The restricted flag prevents prepare_free_transfers_cache
+      // from rebuilding the cache from all wallet outputs when mixin changes.
+      m_found_free_amounts.clear();
+      m_found_free_amounts_restricted = !tids.empty();
+      add_transfers_to_transfers_cache(tids);
+    }
+
     void get_transfers(transfer_container& incoming_transfers) const;
     std::string get_transfers_str(bool include_spent = true, bool include_unspent = true, bool show_only_unknown = false, const std::string& filter_asset_ticker = std::string{}) const;
     std::string get_balance_str() const;
@@ -624,6 +651,10 @@ namespace tools
 
     // Returns all payments by given id in unspecified order
     void get_payments(const std::string& payment_id, std::list<payment_details>& payments, uint64_t min_height = 0) const;
+
+    // callback: (uint64_t tid, const tools::transfer_details& td) -> bool, true -- continue, false -- stop
+    template<typename callback_t>
+    void enumerate_transfers(callback_t cb) const;
 
     // callback: (const wallet_public::wallet_transfer_info& wti) -> bool, true -- continue, false -- stop
     template<typename callback_t>
@@ -791,6 +822,7 @@ namespace tools
     bool validate_sign(const std::string& buff, const crypto::signature& sig, const crypto::public_key& pkey);
     bool encrypt_buffer(const std::string& buff, std::string& res_buff);
     bool decrypt_buffer(const std::string& buff, std::string& res_buff);
+    bool decrypt_buffer_legacy(const std::string& buff, std::string& res_buff);
     bool is_in_hardfork_zone(uint64_t hardfork_index) const;
     //performance inefficient call, suitable only for rare ocasions or super lazy developers
     bool proxy_to_daemon(const std::string& uri, const std::string& body, int& response_code, std::string& response_body);
@@ -1018,6 +1050,7 @@ private:
     currency::core_runtime_config m_core_runtime_config;    
     //optimization for big wallets and batch tx
     free_assets_amounts_cache_type m_found_free_amounts;
+    bool m_found_free_amounts_restricted; // true while out_ids_to_spend / set_tids restriction is active
     uint64_t m_fake_outputs_count;
     std::string m_miner_text_info;
 
@@ -1277,6 +1310,14 @@ namespace tools
     }
     cxt.status = API_RETURN_CODE_NOT_FOUND;
     return false;
+  }
+
+  template<typename callback_t>
+  void wallet2::enumerate_transfers(callback_t cb) const
+  {
+    for(auto it = m_transfers.begin(); it != m_transfers.end(); ++it)
+      if (!cb(it->first, it->second))
+        break;
   }
 
   template<typename callback_t>

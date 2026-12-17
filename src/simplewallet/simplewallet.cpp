@@ -152,6 +152,7 @@ namespace
   const command_line::arg_descriptor<unsigned int>  arg_set_timeout("set-timeout", "Set timeout for the wallet");
   const command_line::arg_descriptor<std::string>   arg_voting_config_file("voting-config-file", "Set voting config instead of getting if from daemon", "");
   const command_line::arg_descriptor<bool>          arg_no_password_confirmations("no-password-confirmation", "Enable/Disable password confirmation for transactions", false);
+  const command_line::arg_descriptor<bool>          arg_allow_weak_password("allow-weak-password", "Allow setting a wallet password that doesn't meet the password policy");
   const command_line::arg_descriptor<bool>          arg_seed_doctor("seed-doctor", "Experimental: if your seed is not working for recovery this is likely because you've made a mistake whene you were doing back up(typo, wrong words order, missing word). This experimental code will attempt to recover seed phrase from with few approaches.");
 
   const command_line::arg_descriptor< std::vector<std::string> > arg_command  ("command", "");
@@ -635,6 +636,7 @@ void simple_wallet::handle_command_line(const boost::program_options::variables_
   m_disable_tor     = command_line::get_arg(vm, arg_disable_tor_relay);
   m_voting_config_file = command_line::get_arg(vm, arg_voting_config_file);
   m_no_password_confirmations = command_line::get_arg(vm, arg_no_password_confirmations);  
+  m_allow_weak_password = command_line::has_arg(vm, arg_allow_weak_password);
 } 
 //----------------------------------------------------------------------------------------------------
 
@@ -677,9 +679,9 @@ bool simple_wallet::try_connect_to_daemon()
 //----------------------------------------------------------------------------------------------------
 bool simple_wallet::new_wallet(const string &wallet_file, const std::string& password, bool create_auditable_wallet)
 {
-  if (!currency::validate_password(password))
+  if (!m_allow_weak_password && !currency::validate_password(password, WALLET_PASSWORD_MIN_LENGTH, WALLET_PASSWORD_MAX_LENGTH))
   {
-    fail_msg_writer() << R"(Provided password contains invalid characters. Only letters, numbers and ~!?@#$%^&*_+|{}[]()<>:;"'-=/., symbols are allowed.)" << ENDL;
+    fail_msg_writer() << R"(Provided password doesn't meet the password policy. Allowed characters: letters, numbers and ~!?@#$%^&*_+|{}[]()<>:;"'-=/., ; length must be 8..256. Use --allow-weak-password to bypass.)" << ENDL;
     return false;
   }
 
@@ -718,6 +720,12 @@ bool simple_wallet::new_wallet(const string &wallet_file, const std::string& pas
 //----------------------------------------------------------------------------------------------------
 bool simple_wallet::restore_wallet(const std::string& wallet_file, const std::string& seed_or_tracking_seed, const std::string& password, bool tracking_wallet, const std::string& seed_password)
 {
+  if (!m_allow_weak_password && !currency::validate_password(password, WALLET_PASSWORD_MIN_LENGTH, WALLET_PASSWORD_MAX_LENGTH))
+  {
+    fail_msg_writer() << R"(Provided password doesn't meet the password policy. Allowed characters: letters, numbers and ~!?@#$%^&*_+|{}[]()<>:;"'-=/., ; length must be 8..256. Use --allow-weak-password to bypass.)" << ENDL;
+    return false;
+  }
+
   m_wallet_file = wallet_file;
 
   m_wallet.reset(new tools::wallet2());
@@ -2117,6 +2125,12 @@ bool simple_wallet::save_watch_only(const std::vector<std::string> &args)
     fail_msg_writer() << "wrong parameters, expected filename and password";
     return true;
   }
+  if (!m_allow_weak_password && !currency::validate_password(args[1], WALLET_PASSWORD_MIN_LENGTH, WALLET_PASSWORD_MAX_LENGTH))
+  {
+    fail_msg_writer() << R"(Provided password doesn't meet the password policy. Allowed characters: letters, numbers and ~!?@#$%^&*_+|{}[]()<>:;"'-=/., ; length must be 8..256. Use --allow-weak-password to bypass.)" << ENDL;
+    return true;
+  }
+
   try
   {
     m_wallet->store_watch_only(epee::string_encoding::convert_to_unicode(args[0]), args[1]);
@@ -3425,6 +3439,7 @@ int main(int argc, char* argv[])
   command_line::add_arg(desc_params, arg_set_timeout);
   command_line::add_arg(desc_params, arg_voting_config_file);
   command_line::add_arg(desc_params, arg_no_password_confirmations);
+  command_line::add_arg(desc_params, arg_allow_weak_password);
   command_line::add_arg(desc_params, command_line::arg_generate_rpc_autodoc); 
   command_line::add_arg(desc_params, arg_seed_doctor);
   command_line::add_arg(desc_params, arg_derive_custom_seed);
