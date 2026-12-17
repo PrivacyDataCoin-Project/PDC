@@ -635,7 +635,12 @@ namespace tools
     
     void set_tids_to_be_only_used_in_the_next_transfer(const std::vector<uint64_t>& tids)
     {
+      // Restrict the free-transfers cache to the given transfer ids for the next
+      // select_transfers/prepare_free_transfers_cache call. An empty list clears
+      // the restriction. The restricted flag prevents prepare_free_transfers_cache
+      // from rebuilding the cache from all wallet outputs when mixin changes.
       m_found_free_amounts.clear();
+      m_found_free_amounts_restricted = !tids.empty();
       add_transfers_to_transfers_cache(tids);
     }
 
@@ -1045,6 +1050,7 @@ private:
     currency::core_runtime_config m_core_runtime_config;    
     //optimization for big wallets and batch tx
     free_assets_amounts_cache_type m_found_free_amounts;
+    bool m_found_free_amounts_restricted; // true while out_ids_to_spend / set_tids restriction is active
     uint64_t m_fake_outputs_count;
     std::string m_miner_text_info;
 
