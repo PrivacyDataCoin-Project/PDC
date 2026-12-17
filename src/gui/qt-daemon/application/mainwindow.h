@@ -97,6 +97,8 @@ public:
   QString drop_secure_app_data();
   QString get_secure_app_data(const QString& param);
   QString store_secure_app_data(const QString& param, const QString& password);
+  /// Verify assets_whitelist.json (base64 UTF-8 body with signature field). Used by GUI before apply.
+  bool verify_assets_whitelist(const QString& json_body_b64);
   QString set_master_password(const QString& param);
   QString check_master_password(const QString& param);
   QString get_app_data(const QString& param);

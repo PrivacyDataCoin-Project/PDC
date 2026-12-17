@@ -786,6 +786,8 @@ namespace tools
 
     bool load_whitelisted_tokens_if_not_loaded() const;
     bool load_whitelisted_tokens() const;
+    /// Verify assets_whitelist.json signature (canonical field blob). Shared by wallet load and GUI.
+    static bool verify_assets_whitelist_signature(const wallet_public::assets_whitelist& aw);
 
     void set_connectivity_options(unsigned int timeout);
     
