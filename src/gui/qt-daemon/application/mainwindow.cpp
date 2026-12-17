@@ -1595,6 +1595,30 @@ void MainWindow::on_clear_events()
 }
 
 
+bool MainWindow::verify_assets_whitelist(const QString& json_body_b64)
+{
+  TRY_ENTRY();
+  LOG_API_TIMING();
+  const QByteArray json_bytes = QByteArray::fromBase64(json_body_b64.toLatin1());
+  if (json_bytes.isEmpty())
+  {
+    LOG_PRINT_L0("verify_assets_whitelist: empty/invalid base64 body");
+    return false;
+  }
+
+  tools::wallet_public::assets_whitelist aw = AUTO_VAL_INIT(aw);
+  if (!epee::serialization::load_t_from_json(aw, std::string(json_bytes.constData(), static_cast<size_t>(json_bytes.size()))))
+  {
+    LOG_PRINT_L0("verify_assets_whitelist: failed to parse JSON");
+    return false;
+  }
+
+  const bool ok = tools::wallet2::verify_assets_whitelist_signature(aw);
+  LOG_PRINT_L0("verify_assets_whitelist: " << (ok ? "ok" : "failed") << ", assets=" << aw.assets.size());
+  return ok;
+  CATCH_ENTRY("MainWindow::verify_assets_whitelist", false);
+}
+
 QString MainWindow::store_secure_app_data(const QString& param, const QString& password)
 {
   TRY_ENTRY();

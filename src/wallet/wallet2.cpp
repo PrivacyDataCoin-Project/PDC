@@ -4095,6 +4095,20 @@ namespace
   }
 }
 //----------------------------------------------------------------------------------------------------
+bool wallet2::verify_assets_whitelist_signature(const wallet_public::assets_whitelist& aw)
+{
+  if (aw.signature == currency::null_sig)
+    return false;
+
+  crypto::public_key validation_pub = AUTO_VAL_INIT(validation_pub);
+  if (!epee::string_tools::parse_tpod_from_hex_string(WALLET_ASSETS_WHITELIST_VALIDATION_PUBLIC_KEY, validation_pub))
+    return false;
+
+  const std::string blob = get_assets_whitelist_signing_blob(aw.assets);
+  const crypto::hash h = crypto::cn_fast_hash(blob.data(), blob.size());
+  return crypto::check_signature(h, validation_pub, aw.signature);
+}
+//----------------------------------------------------------------------------------------------------
 bool wallet2::load_whitelisted_tokens() const
 {
   if (!m_use_assets_whitelisting)
@@ -4108,22 +4122,7 @@ bool wallet2::load_whitelisted_tokens() const
     return false;
   }
 
-  if (aw.signature == currency::null_sig)
-  {
-    WLT_LOG_YELLOW("Assets whitelist signature is zero/empty; refusing to update whitelist", LOG_LEVEL_0);
-    return false;
-  }
-
-  crypto::public_key validation_pub = AUTO_VAL_INIT(validation_pub);
-  if (!epee::string_tools::parse_tpod_from_hex_string(WALLET_ASSETS_WHITELIST_VALIDATION_PUBLIC_KEY, validation_pub))
-  {
-    WLT_LOG_ERROR("Invalid WALLET_ASSETS_WHITELIST_VALIDATION_PUBLIC_KEY; refusing to update whitelist");
-    return false;
-  }
-
-  const std::string blob = get_assets_whitelist_signing_blob(aw.assets);
-  const crypto::hash h = crypto::cn_fast_hash(blob.data(), blob.size());
-  if (!crypto::check_signature(h, validation_pub, aw.signature))
+  if (!verify_assets_whitelist_signature(aw))
   {
     WLT_LOG_YELLOW("Assets whitelist signature verification failed; refusing to update whitelist", LOG_LEVEL_0);
     return false;

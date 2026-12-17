@@ -159,6 +159,11 @@ QString WebChannelBridge::store_secure_app_data(const QString& param, const QStr
   return m_main_window.store_secure_app_data(param, password);
 }
 
+bool WebChannelBridge::verify_assets_whitelist(const QString& json_body_b64)
+{
+  return m_main_window.verify_assets_whitelist(json_body_b64);
+}
+
 QString WebChannelBridge::store_to_file(const QString& path, const QString& buff)
 {
   return m_main_window.store_to_file(path, buff);
