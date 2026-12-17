@@ -28,6 +28,8 @@ add_executable(net_load_tests_srv net_load_tests/srv.cpp)
 
 add_dependencies(coretests version)
 
+# crypto-tests compiles src/crypto/crypto.cpp (via include), which needs OPENSSL_cleanse from wipe()
+target_link_libraries(crypto-tests OpenSSL::Crypto)
 target_link_libraries(coretests rpc wallet currency_core common crypto zlibstatic randomx ethash ${CMAKE_THREAD_LIBS_INIT} ${Boost_LIBRARIES} OpenSSL::SSL OpenSSL::Crypto)
 target_link_libraries(functional_tests rpc wallet currency_core crypto common zlibstatic randomx ethash libminiupnpc-static ${CMAKE_THREAD_LIBS_INIT} ${Boost_LIBRARIES} OpenSSL::SSL OpenSSL::Crypto)
 target_link_libraries(hash-tests crypto ethash)

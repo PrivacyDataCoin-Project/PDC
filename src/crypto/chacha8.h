@@ -21,6 +21,9 @@ namespace crypto {
   extern "C" {
 #endif
     void chacha8(const void* data, size_t length, const uint8_t* key, const uint8_t* iv, char* cipher);
+    // Generalized ChaCha core (configurable rounds + 64-bit block counter), ported from Zano.
+    void chacha(int rounds_count, const void* data, size_t length, const uint8_t* key, const uint8_t* iv, char* cipher);
+    void chacha_with_counter(uint64_t block_counter, int rounds_count, const void* data, size_t length, const uint8_t* key, const uint8_t* iv, char* cipher);
 #if defined(__cplusplus)
   }
 

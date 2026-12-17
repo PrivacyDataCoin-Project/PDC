@@ -269,8 +269,21 @@ static_assert(CURRENCY_PUBLIC_INTEG_ADDRESS_BASE58_PREFIX != CURRENCY_PUBLIC_INT
 #define BC_OFFERS_CURRENCY_MARKET_FILENAME              "market.bin"
 
 
-#define WALLET_FILE_SERIALIZATION_VERSION               168
+#define WALLET_FILE_SERIALIZATION_VERSION               169
 #define WALLET_FILE_LAST_SUPPORTED_VERSION              165
+
+// Wallet KDF (memory-hard password stretching for keys_file; primitives in src/crypto/wallet_kdf.h).
+// NOTE: ROMix is staged but NOT yet wired into keys_file_data store/load (still chacha8 + password).
+#define WALLET_KDF_ALGO_NONE                            0
+#define WALLET_KDF_ALGO_ROMIX_KECCAK                    1
+#define WALLET_KDF_ROMIX_N_LOG2                         20 //phase 1: the buffer size is V = 2^(N_log2) * 32 bytes, where N_log2 = 20 -> 1 million blocks * 32 bytes = 32 MiB
+#define WALLET_KDF_ROMIX_N_LOG2_MAX                     22
+#define WALLET_KDF_ROMIX_PHASE2_LOG2_REDUCTION          3  //phase 2: iteration reduction: 0 = full N phase 2 iterations, 1 = N/2 iterations 2 = N/4, 3 = N/8, 4 = N/16 ... (still 32 MiB at N_log2=20)
+#define WALLET_KDF_SALT_SIZE                            16
+
+// Password policy
+#define WALLET_PASSWORD_MIN_LENGTH                      8
+#define WALLET_PASSWORD_MAX_LENGTH                      256
 
 #define CURRENT_MEMPOOL_ARCHIVE_VER                     (CURRENCY_FORMATION_VERSION+31)
 

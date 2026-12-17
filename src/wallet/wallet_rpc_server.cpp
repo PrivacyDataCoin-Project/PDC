@@ -86,6 +86,8 @@ namespace tools
   const command_line::arg_descriptor<std::string> wallet_rpc_server::arg_miner_text_info  ( "miner-text-info", "Wallet password");
   const command_line::arg_descriptor<bool>        wallet_rpc_server::arg_deaf_mode  ( "deaf", "Put wallet into 'deaf' mode make it ignore any rpc commands(usable for safe PoS mining)");
   const command_line::arg_descriptor<std::string> wallet_rpc_server::arg_jwt_secret("jwt-secret", "Enables JWT auth over secret string provided");
+  const command_line::arg_descriptor<bool>        wallet_rpc_server::arg_unsecure_no_auth     ("unsecure-no-auth",    "Acknowledge running the RPC server without authentication. Use only when you understand the risk.");
+  const command_line::arg_descriptor<bool>        wallet_rpc_server::arg_allow_legacy_decrypt ("allow-legacy-decrypt","Allows deprecated legacy decrypt RPC. Don't use it unless you know what you're doing.");
 
   void wallet_rpc_server::init_options(boost::program_options::options_description& desc)
   {
@@ -94,6 +96,8 @@ namespace tools
     command_line::add_arg(desc, arg_miner_text_info);
     command_line::add_arg(desc, arg_deaf_mode);
     command_line::add_arg(desc, arg_jwt_secret);
+    command_line::add_arg(desc, arg_unsecure_no_auth);
+    command_line::add_arg(desc, arg_allow_legacy_decrypt);
   }
   //------------------------------------------------------------------------------------------------------------------------------
   wallet_rpc_server::wallet_rpc_server(std::shared_ptr<wallet2> wptr):
@@ -101,6 +105,7 @@ namespace tools
     , m_pwallet_provider(m_pwallet_provider_sh_ptr.get())
     , m_do_mint(false)
     , m_deaf(false)
+    , m_allow_legacy_decrypt(false)
     , m_last_wallet_store_height(0)
   {}
   //------------------------------------------------------------------------------------------------------------------------------
@@ -108,6 +113,7 @@ namespace tools
     m_pwallet_provider(provider_ptr)
     , m_do_mint(false)
     , m_deaf(false)
+    , m_allow_legacy_decrypt(false)
     , m_last_wallet_store_height(0)
   {}
   //------------------------------------------------------------------------------------------------------------------------------
@@ -215,6 +221,7 @@ namespace tools
     {
       LOG_PRINT_MAGENTA("Wallet launched in 'deaf' mode", LOG_LEVEL_0);
     }
+    m_allow_legacy_decrypt = command_line::has_arg(vm, arg_allow_legacy_decrypt);
 
     if (command_line::has_arg(vm, arg_miner_text_info))
     {
@@ -237,7 +244,24 @@ namespace tools
     {
       set_jwt_secret(command_line::get_arg(vm, arg_jwt_secret));
     }
-    return epee::http_server_impl_base<wallet_rpc_server, connection_context>::init(m_port, m_bind_ip);
+
+    // port 0 means "do not bind HTTP listener" (chain-handler / in-process use)
+    bool do_server_init = true;
+    int port_num = 0;
+    if (epee::string_tools::string_to_num_fast(m_port, port_num) && port_num == 0)
+      do_server_init = false;
+
+    // refuse to start an unauthenticated HTTP server unless the operator explicitly acknowledges the risk
+    if (do_server_init && m_jwt_secret.empty() && !m_deaf && !command_line::has_arg(vm, arg_unsecure_no_auth))
+    {
+      LOG_PRINT_YELLOW("Running wallet RPC server without --jwt-secret is INSECURE: every endpoint would be reachable without authentication." << ENDL
+        << "Use --jwt-secret <secret> to enable JWT auth, --deaf to disable all handlers, or --unsecure-no-auth to acknowledge the risk.", LOG_LEVEL_0);
+      return false;
+    }
+
+    if (do_server_init)
+      r = epee::http_server_impl_base<wallet_rpc_server, connection_context>::init(m_port, m_bind_ip);
+    return r;
   }
   //------------------------------------------------------------------------------------------------------------------------------
   bool wallet_rpc_server::auth_http_request(const epee::net_utils::http::http_request_info& query_info, epee::net_utils::http::http_response_info& response, connection_context& conn_context)
@@ -501,6 +525,117 @@ namespace tools
     WALLET_RPC_CATCH_TRY_ENTRY();
   }
   
+  bool wallet_rpc_server::on_get_outputs(const wallet_public::COMMAND_RPC_GET_OUTPUTS::request& req, wallet_public::COMMAND_RPC_GET_OUTPUTS::response& res, epee::json_rpc::error& er, connection_context& cntx)
+  {
+    WALLET_RPC_BEGIN_TRY_ENTRY();
+    bool include_spent = true;
+    bool include_unspent = true;
+    if (req.output_type == "available" || req.output_type == "unspent")
+      include_spent = false;
+    if (req.output_type == "unavailable" || req.output_type == "spent")
+      include_unspent = false;
+
+    bool filter_by_asset = req.asset_id != currency::null_pkey;
+
+    const wallet2& wlt = *w.get_wallet().get(); // safe to store a ref, as the object is locked and stored in w (wallet_rpc_locker)
+
+    wlt.enumerate_transfers([&](uint64_t tid, const tools::transfer_details& td)
+      {
+        if ((td.is_spent() && !include_spent) || (!td.is_spent() && !include_unspent))
+          return true; // continue
+
+        const crypto::public_key asset_id = td.get_asset_id();
+        if (filter_by_asset && asset_id != req.asset_id)
+          return true; // continue
+
+        CHECK_AND_ASSERT_THROW_MES(td.m_ptx_wallet_info, "m_ptx_wallet_info is null");
+        auto& od = res.outputs.emplace_back();
+        od.amount           = td.amount();
+        od.asset_id         = asset_id;
+        od.block_height     = td.m_ptx_wallet_info->m_block_height;
+        od.block_timestamp  = td.m_ptx_wallet_info->m_block_timestamp;
+        od.flags            = td.m_flags;
+        od.global_index     = td.m_global_output_index;
+        od.key_image        = td.m_key_image;
+        od.native_coin      = td.is_native_coin();
+        currency::get_out_pub_key_from_tx_out_v(td.output(), od.pub_key); // don't check result
+        od.spendable        = td.is_spendable();
+        od.spent            = td.is_spent();
+        od.spent_height     = td.m_spent_height;
+        od.out_id           = tid;
+        od.tx_id            = td.tx_hash();
+        od.tx_out_index     = td.m_internal_output_index;
+        return true; // continue
+      }
+    );
+
+    return true;
+    WALLET_RPC_CATCH_TRY_ENTRY();
+  }
+  //------------------------------------------------------------------------------------------------------------------------------
+  bool wallet_rpc_server::on_get_utxo_stats(const wallet_public::COMMAND_RPC_GET_UTXO_STATS::request& req, wallet_public::COMMAND_RPC_GET_UTXO_STATS::response& res, epee::json_rpc::error& er, connection_context& cntx)
+  {
+    WALLET_RPC_BEGIN_TRY_ENTRY();
+    wallet2& wlt = *w.get_wallet().get(); // safe to store ref, as the object is locked and stored in w (wallet_rpc_locker)
+
+    res.asset_id = req.asset_id;
+
+    std::vector<uint64_t> amounts;
+    amounts.reserve(wlt.get_transfer_entries_count());
+    wlt.enumerate_transfers([&](uint64_t tid, const tools::transfer_details& td)
+      {
+        if (td.is_spent())
+          return true; // continue
+
+        const crypto::public_key asset_id = td.get_asset_id();
+        if (asset_id != req.asset_id)
+          return true; // continue
+
+        amounts.push_back(td.amount());
+        return true; // continue
+      }
+    );
+
+    std::sort(amounts.begin(), amounts.end());
+
+    size_t amounts_index = 0; // in amounts
+
+    // 2^64 ~= 1.84 * 10^19
+    // [0,9], [10,99], [100,999], [1000,9999] ... [10000000000000000000, 18446744073709551615] = [10e19, 2e64-1]
+    for(uint64_t power_p = 0, power_n = 10, i = 0; i < 20; ++i)
+    {
+      auto& bucket = res.buckets.emplace_back();
+      bucket.lower_bound = power_p;
+      bucket.upper_bound = power_n < UINT64_MAX ? power_n - 1 : UINT64_MAX;
+      for(; amounts_index < amounts.size(); ++amounts_index)
+      {
+        if (amounts[amounts_index] > bucket.upper_bound)
+          break;
+        if (bucket.total_amount + amounts[amounts_index] < bucket.total_amount)
+        {
+          er.code = WALLET_RPC_ERROR_CODE_UNKNOWN_ERROR;
+          er.message = "amount sum overflow";
+          return false;
+        }
+        bucket.total_amount += amounts[amounts_index];
+        bucket.total_utxo   += 1;
+      }
+      if (bucket.total_utxo == 0)
+        res.buckets.pop_back();
+      if (amounts_index == amounts.size())
+        break;
+
+      power_p = power_n;
+      if (power_n < UINT64_MAX / 10)
+        power_n *= 10;
+      else
+        power_n = UINT64_MAX;
+    }
+
+    return true;
+    WALLET_RPC_CATCH_TRY_ENTRY();
+  }
+  //------------------------------------------------------------------------------------------------------------------------------
   bool wallet_rpc_server::on_transfer(const wallet_public::COMMAND_RPC_TRANSFER::request& req, wallet_public::COMMAND_RPC_TRANSFER::response& res, epee::json_rpc::error& er, connection_context& cntx)
   {
     WALLET_RPC_BEGIN_TRY_ENTRY();
@@ -618,7 +753,28 @@ namespace tools
     std::string unsigned_tx_blob_str;
     ctp.fee = req.fee;
     ctp.fake_outputs_count = req.mixin;
+
+    if (!req.out_ids_to_spend.empty())
+    {
+      tools::transfer_details td{};
+      for(uint64_t oid : req.out_ids_to_spend)
+      {
+        if (!w.get_wallet()->get_transfer_info_by_index(oid, td))
+        {
+          er.code = WALLET_RPC_ERROR_CODE_WRONG_ARGUMENT;
+          er.message = "out_ids_to_spend has incorrect output index: " + epee::string_tools::num_to_string_fast(oid);
+          return false;
+        }
+      }
+      w.get_wallet()->set_tids_to_be_only_used_in_the_next_transfer(req.out_ids_to_spend);
+    }
+    auto slh = epee::misc_utils::create_scope_leave_handler([&](){
+      if (!req.out_ids_to_spend.empty())
+        w.get_wallet()->set_tids_to_be_only_used_in_the_next_transfer(std::vector<uint64_t>()); // reset
+    });
+
     w.get_wallet()->transfer(ctp, result, true, &unsigned_tx_blob_str);
+    res.used_out_ids = result.ftp.selected_transfers;
     if (w.get_wallet()->is_watch_only())
     {
       res.tx_unsigned_hex = epee::string_tools::buff_to_hex_nodelimer(unsigned_tx_blob_str); // watch-only wallets could not sign and relay transactions
@@ -1610,9 +1766,7 @@ namespace tools
   bool wallet_rpc_server::on_encrypt_data(const wallet_public::COMMAND_ENCRYPT_DATA::request& req, wallet_public::COMMAND_ENCRYPT_DATA::response& res, epee::json_rpc::error& er, connection_context& cntx)
   {
     WALLET_RPC_BEGIN_TRY_ENTRY();
-    std::string buff = epee::string_encoding::base64_decode(req.buff);
-    w.get_wallet()->encrypt_buffer(buff, res.res_buff);
-    res.res_buff = epee::string_encoding::base64_encode(res.res_buff);
+    w.get_wallet()->encrypt_buffer(req.buff, res.res_buff);
     return true;
     WALLET_RPC_CATCH_TRY_ENTRY();
   }
@@ -1632,8 +1786,27 @@ namespace tools
   bool wallet_rpc_server::on_decrypt_data(const wallet_public::COMMAND_DECRYPT_DATA::request& req, wallet_public::COMMAND_DECRYPT_DATA::response& res, epee::json_rpc::error& er, connection_context& cntx)
   {
     WALLET_RPC_BEGIN_TRY_ENTRY();
+    if (!w.get_wallet()->decrypt_buffer(req.buff, res.res_buff))
+    {
+      er.code = WALLET_RPC_ERROR_CODE_WRONG_ARGUMENT;
+      er.message = "decryption failed, bad input data given";
+      return false;
+    }
+    return true;
+    WALLET_RPC_CATCH_TRY_ENTRY();
+  }
+  //------------------------------------------------------------------------------------------------------------------------------
+  bool wallet_rpc_server::on_decrypt_data_legacy(const wallet_public::COMMAND_DECRYPT_DATA_LEGACY::request& req, wallet_public::COMMAND_DECRYPT_DATA_LEGACY::response& res, epee::json_rpc::error& er, connection_context& cntx)
+  {
+    WALLET_RPC_BEGIN_TRY_ENTRY();
+    if (!m_allow_legacy_decrypt)
+    {
+      er.code = WALLET_RPC_ERROR_CODE_UNKNOWN_ERROR;
+      er.message = "This RPC method is deprecated.";
+      return false;
+    }
     std::string buff = epee::string_encoding::base64_decode(req.buff);
-    w.get_wallet()->encrypt_buffer(buff, res.res_buff);
+    w.get_wallet()->decrypt_buffer_legacy(buff, res.res_buff);
     res.res_buff = epee::string_encoding::base64_encode(res.res_buff);
     return true;
     WALLET_RPC_CATCH_TRY_ENTRY();
