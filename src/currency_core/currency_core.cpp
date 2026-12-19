@@ -31,6 +31,12 @@ namespace currency
 {
 
   //-----------------------------------------------------------------------------------------------
+  // GCC warns that m_mempool is uninitialized here because it is declared after
+  // m_blockchain_storage. Both constructors only store the reference.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wuninitialized"
+#endif
   core::core(i_currency_protocol* pprotocol)
     : m_mempool(m_blockchain_storage, pprotocol)
     , m_blockchain_storage(m_mempool)
@@ -42,6 +48,9 @@ namespace currency
   {
     set_currency_protocol(pprotocol);
   }
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
   //-----------------------------------------------------------------------------------
   void core::set_currency_protocol(i_currency_protocol* pprotocol)
   {

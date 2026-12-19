@@ -152,10 +152,12 @@ hdiutil create -srcfolder "$SRC_FOLDER" -volname "${VOLUME_NAME}" -fs HFS+ -fsar
 echo "Mounting disk image..."
 MOUNT_DIR="/Volumes/${VOLUME_NAME}"
 
-# try unmount dmg if it was mounted previously (e.g. developer mounted dmg, installed app and forgot to unmount it)
+# Unmount a leftover volume with this name. Detach by mount point so a stale
+# attach from a previous attempt does not leave the next hdiutil create blocked.
 echo "Unmounting disk image..."
-DEV_NAME=$(hdiutil info | egrep '^/dev/' | sed 1q | awk '{print $1}')
-test -d "${MOUNT_DIR}" && hdiutil detach "${DEV_NAME}"
+if test -d "${MOUNT_DIR}"; then
+  hdiutil detach "${MOUNT_DIR}" || hdiutil detach "${MOUNT_DIR}" -force || true
+fi
 
 echo "Mount directory: $MOUNT_DIR"
 DEV_NAME=$(hdiutil attach -readwrite -noverify -noautoopen "${DMG_TEMP_NAME}" | egrep '^/dev/' | sed 1q | awk '{print $1}')
@@ -196,8 +198,13 @@ chmod -Rf go-w "${MOUNT_DIR}" &> /dev/null || true
 echo "Done fixing permissions."
 
 # make the top window open itself on mount:
+# `bless --openfolder` is unsupported on Apple Silicon and returns non-zero,
+# which would abort this script under `set -e` and leave the volume mounted.
 echo "Blessing started"
-bless --folder "${MOUNT_DIR}" --openfolder "${MOUNT_DIR}"
+if ! bless --folder "${MOUNT_DIR}" --openfolder "${MOUNT_DIR}"; then
+  echo "bless --openfolder is unavailable; blessing the folder only"
+  bless --folder "${MOUNT_DIR}" || true
+fi
 echo "Blessing finished"
 
 if ! test -z "$VOLUME_ICON_FILE"; then
@@ -207,7 +214,7 @@ fi
 
 # unmount
 echo "Unmounting disk image..."
-hdiutil detach "${DEV_NAME}"
+hdiutil detach "${DEV_NAME}" || hdiutil detach "${MOUNT_DIR}" || hdiutil detach "${MOUNT_DIR}" -force
 
 # compress image
 echo "Compressing disk image..."

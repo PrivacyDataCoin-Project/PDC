@@ -136,6 +136,10 @@ namespace currency
      void check_free_space();
      
 
+     // Declaration order is intentional: members are mutually referential, and
+     // core::deinit() shuts the pool down before the blockchain. Constructors
+     // only store these references, which is why the initializer list can bind
+     // m_mempool before that member's constructor has run.
      blockchain_storage m_blockchain_storage;
      tx_memory_pool m_mempool;
      i_currency_protocol* m_pprotocol;

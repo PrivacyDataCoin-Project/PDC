@@ -211,7 +211,6 @@ jobs:
             -DENABLE_ZMQ=ON \
             -DARCH="${{ matrix.cmake_arch }}" \
             -DBOOST_ROOT="$DEPS_DIR/boost" \
-            -DBOOST_LIBRARYDIR="$DEPS_DIR/boost/lib" \
             -DOPENSSL_ROOT_DIR="$DEPS_DIR/openssl" \
             -DOPENSSL_USE_STATIC_LIBS=TRUE \
             -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR"
@@ -224,6 +223,26 @@ jobs:
           cmake --build "$BUILD_DIR" --parallel 2 \
             --target daemon simplewallet connectivity_tool
           cmake --build "$BUILD_DIR" --parallel 1 --target Pdc
+
+      - name: Build and run unit tests
+        run: |
+          set -euo pipefail
+          # Separate tree: the release configure above keeps BUILD_TESTS=FALSE.
+          cmake -S . -B "$BUILD_DIR-tests" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+            -DTESTNET=FALSE \
+            -DBUILD_GUI=FALSE \
+            -DBUILD_TESTS=TRUE \
+            -DUSE_PCH=FALSE \
+            -DSTATIC=TRUE \
+            -DENABLE_ZMQ=ON \
+            -DARCH="${{ matrix.cmake_arch }}" \
+            -DBOOST_ROOT="$DEPS_DIR/boost" \
+            -DOPENSSL_ROOT_DIR="$DEPS_DIR/openssl" \
+            -DOPENSSL_USE_STATIC_LIBS=TRUE
+          cmake --build "$BUILD_DIR-tests" --parallel 2 --target unit_tests
+          "$BUILD_DIR-tests/tests/unit_tests" --gtest_color=no
 
       - name: Verify ELF outputs and run CLI smoke checks
         run: |

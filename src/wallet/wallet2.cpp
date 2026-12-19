@@ -8907,14 +8907,21 @@ void wallet2::sweep_below(size_t fake_outs_count, const currency::account_public
   ftp.unlock_time = 0;
 
   using try_construct_result_t = detail::sweep_trial_result;
-  const auto rc_ok = try_construct_result_t::ok;
-  const auto rc_too_few_outputs = try_construct_result_t::too_few;
-  const auto rc_too_many_outputs = try_construct_result_t::too_many;
-  auto get_result_t_str = [rc_ok, rc_too_few_outputs, rc_too_many_outputs](try_construct_result_t t) -> const char*
-    { return t == rc_ok ? "rc_ok" : t == rc_too_few_outputs ? "rc_too_few_outputs" : t == rc_too_many_outputs ? "rc_too_many_outputs" : "unknown"; };
+  constexpr auto rc_ok = try_construct_result_t::ok;
+  constexpr auto rc_too_few_outputs = try_construct_result_t::too_few;
+  constexpr auto rc_too_many_outputs = try_construct_result_t::too_many;
+  auto get_result_t_str = [](try_construct_result_t t) -> const char*
+    {
+      switch (t)
+      {
+      case try_construct_result_t::ok: return "rc_ok";
+      case try_construct_result_t::too_few: return "rc_too_few_outputs";
+      case try_construct_result_t::too_many: return "rc_too_many_outputs";
+      }
+      return "unknown";
+    };
 
-  auto try_construct_tx = [this, &selected_transfers, &rpc_get_random_outs_resp, &fake_outs_for_selected_transfers, &fee, &destination_addr, outputs_min, max_fake_outs_count,
-    rc_ok, rc_too_few_outputs, rc_too_many_outputs]
+  auto try_construct_tx = [this, &selected_transfers, &rpc_get_random_outs_resp, &fake_outs_for_selected_transfers, &fee, &destination_addr, outputs_min, max_fake_outs_count]
   (size_t st_index_upper_boundary, currency::finalize_tx_param& ftp, uint64_t& amount_swept) -> try_construct_result_t
     {
       amount_swept = 0;

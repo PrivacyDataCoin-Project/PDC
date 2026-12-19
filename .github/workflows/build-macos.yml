@@ -613,13 +613,19 @@ jobs:
             ln -sf /Applications dmg_src/Applications
             hdiutil create -volname "Pdc installer" -srcfolder dmg_src -ov -format UDZO "$dmg"
           }
+          detach_installer_volume() {
+            if [ -d "/Volumes/Pdc installer" ]; then
+              hdiutil detach "/Volumes/Pdc installer" || hdiutil detach "/Volumes/Pdc installer" -force || true
+            fi
+          }
           ok=0
           for n in 1 2 3; do
             if make_fancy; then ok=1; break; fi
             echo "::warning::create-dmg attempt $n/3 failed; retrying in 20s" >&2
+            detach_installer_volume
             rm -f "$dmg"; sleep 20
           done
-          [ "$ok" -eq 1 ] || { echo "::warning::create-dmg failed 3x; using plain dmg"; make_plain; }
+          [ "$ok" -eq 1 ] || { echo "::warning::create-dmg failed 3x; using plain dmg"; detach_installer_volume; make_plain; }
           ls -lh "$dmg"
           echo "PDC_DMG=build/src/$dmg" >> "$GITHUB_ENV"
 
@@ -902,13 +908,19 @@ jobs:
             ln -sf /Applications dmg_src/Applications
             hdiutil create -volname "Pdc installer" -srcfolder dmg_src -ov -format UDZO "$dmg"
           }
+          detach_installer_volume() {
+            if [ -d "/Volumes/Pdc installer" ]; then
+              hdiutil detach "/Volumes/Pdc installer" || hdiutil detach "/Volumes/Pdc installer" -force || true
+            fi
+          }
           ok=0
           for n in 1 2 3; do
             if make_fancy; then ok=1; break; fi
             echo "::warning::create-dmg attempt $n/3 failed; retrying in 20s" >&2
+            detach_installer_volume
             rm -f "$dmg"; sleep 20
           done
-          [ "$ok" -eq 1 ] || { echo "::warning::create-dmg failed 3x; using plain dmg"; make_plain; }
+          [ "$ok" -eq 1 ] || { echo "::warning::create-dmg failed 3x; using plain dmg"; detach_installer_volume; make_plain; }
           ls -lh "$dmg"
           echo "PDC_DMG=build/src/$dmg" >> "$GITHUB_ENV"
 
