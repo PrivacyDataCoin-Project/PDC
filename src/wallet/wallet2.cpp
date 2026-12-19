@@ -6924,12 +6924,16 @@ void pick_decoys_from_pools(std::vector<COMMAND_RPC_GET_RANDOM_OUTPUTS_FOR_AMOUN
   std::vector<out_entry>& preferred = prefer_coinbase ? coinbase_candidates : noncb_candidates;
   std::vector<out_entry>& opposite = prefer_coinbase ? noncb_candidates : coinbase_candidates;
 
-  bool include_one_opposite = ((crypto::rand<uint32_t>() % 100) < WALLET_NONCB_SET_PROB_PERCENT) && !opposite.empty();
-
   size_t pref_cur = 0, opp_cur = 0;
 
-  if (include_one_opposite)
-    take_next_unique(opposite, opp_cur);
+  // Roll once per decoy slot. The caller adds the real output separately.
+  size_t opposite_wanted = 0;
+  for (size_t i = 0; i < wanted_decoys_count; ++i)
+    if ((crypto::rand<uint32_t>() % 100) < WALLET_NONCB_SET_PROB_PERCENT)
+      ++opposite_wanted;
+
+  while (decoy_storage_out.size() < wanted_decoys_count && opposite_wanted > 0 && take_next_unique(opposite, opp_cur))
+    --opposite_wanted;
 
   while (decoy_storage_out.size() < wanted_decoys_count)
   {

@@ -134,8 +134,8 @@ namespace tools
         MAP_JON_RPC_WE("submit_transfer",           on_submit_transfer,           wallet_public::COMMAND_SUBMIT_TRANSFER)
         MAP_JON_RPC_WE("search_for_transactions",   on_search_for_transactions,   wallet_public::COMMAND_RPC_SEARCH_FOR_TRANSACTIONS_LEGACY)
         MAP_JON_RPC_WE("search_for_transactions2",  on_search_for_transactions2,  wallet_public::COMMAND_RPC_SEARCH_FOR_TRANSACTIONS)
-        MAP_JON_RPC_WE("get_restore_info",          on_getwallet_restore_info,    wallet_public::COMMAND_RPC_GET_WALLET_RESTORE_INFO)
-        MAP_JON_RPC_WE("get_seed_phrase_info",      on_get_seed_phrase_info,      wallet_public::COMMAND_RPC_GET_SEED_PHRASE_INFO)
+        MAP_JON_RPC_WE_FLAGS("get_restore_info",    on_getwallet_restore_info,    wallet_public::COMMAND_RPC_GET_WALLET_RESTORE_INFO, UMF_NEVER_LOG)
+        MAP_JON_RPC_WE_FLAGS("get_seed_phrase_info",on_get_seed_phrase_info,      wallet_public::COMMAND_RPC_GET_SEED_PHRASE_INFO, UMF_NEVER_LOG)
         MAP_JON_RPC_WE("get_mining_history",        on_get_mining_history,        wallet_public::COMMAND_RPC_GET_MINING_HISTORY)
         MAP_JON_RPC_WE("register_alias",            on_register_alias,            wallet_public::COMMAND_RPC_REGISTER_ALIAS)
         MAP_JON_RPC_WE("update_alias",              on_update_alias,              wallet_public::COMMAND_RPC_UPDATE_ALIAS)
@@ -181,9 +181,9 @@ namespace tools
         //basic crypto operations
         MAP_JON_RPC_WE("sign_message",                        on_sign_message,                  wallet_public::COMMAND_SIGN_MESSAGE)
         MAP_JON_RPC_WE("verify_message",                      on_verify_message,                wallet_public::COMMAND_VERIFY_MESSAGE)
-        MAP_JON_RPC_WE("encrypt_data",                        on_encrypt_data,                  wallet_public::COMMAND_ENCRYPT_DATA)
-        MAP_JON_RPC_WE("decrypt_data",                        on_decrypt_data,                  wallet_public::COMMAND_DECRYPT_DATA)
-        MAP_JON_RPC_WE("decrypt_data_legacy",                 on_decrypt_data_legacy,           wallet_public::COMMAND_DECRYPT_DATA_LEGACY)
+        MAP_JON_RPC_WE_FLAGS("encrypt_data",                  on_encrypt_data,                  wallet_public::COMMAND_ENCRYPT_DATA, UMF_NEVER_LOG)
+        MAP_JON_RPC_WE_FLAGS("decrypt_data",                  on_decrypt_data,                  wallet_public::COMMAND_DECRYPT_DATA, UMF_NEVER_LOG)
+        MAP_JON_RPC_WE_FLAGS("decrypt_data_legacy",           on_decrypt_data_legacy,           wallet_public::COMMAND_DECRYPT_DATA_LEGACY, UMF_NEVER_LOG)
 
         //utility call
         MAP_JON_RPC_WE("proxy_to_daemon",                     on_proxy_to_daemon,               wallet_public::COMMAND_PROXY_TO_DAEMON)
