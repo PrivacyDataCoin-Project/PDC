@@ -15,6 +15,7 @@
 #include "crypto/crypto.h"
 #include "serialization/serialization.h"
 #include "file_io_utils.h"
+#include <boost/filesystem.hpp>
 
 inline uint64_t random_in_range(uint64_t from, uint64_t to)
 {
@@ -431,6 +432,73 @@ TEST(db_accessor_tests, median_db_cache_test)
   m_naive_median.print_to_file(folder_name + "/naive_median_2.txt");
 }
 
+
+TEST(db_accessor_tests, arm64_uses_64bit_default_lmdb_map)
+{
+#if defined(__aarch64__) || defined(__arm64__)
+  ASSERT_TRUE(
+#if defined(ENV64BIT)
+    true
+#else
+    false
+#endif
+  ) << "ARM64 must be treated as a 64-bit environment";
+  ASSERT_FALSE(
+#if defined(ENV32BIT)
+    true
+#else
+    false
+#endif
+  ) << "ARM64 must not be treated as a 32-bit environment";
+  ASSERT_EQ(CACHE_SIZE, uint64_t(128) * 1024 * 1024 * 1024);
+#endif
+}
+
+TEST(db_accessor_tests, lmdb_mapsize_grows_on_reopen)
+{
+  epee::shared_recursive_mutex rw_lock;
+  const std::string folder_name = "./TEST_lmdb_mapsize_grows_on_reopen";
+  boost::filesystem::remove_all(folder_name);
+  ASSERT_TRUE(tools::create_directories_if_necessary(folder_name));
+
+  const uint64_t small_map = 1 * 1024 * 1024;
+  const uint64_t large_map = 16 * 1024 * 1024;
+
+  {
+    tools::db::basic_db_accessor db(std::shared_ptr<tools::db::i_db_backend>(new tools::db::lmdb_db_backend), rw_lock);
+    ASSERT_TRUE(db.open(folder_name, small_map));
+    tools::db::cached_key_value_accessor<uint64_t, uint64_t, false, true> container(db);
+    ASSERT_TRUE(container.init("container"));
+    ASSERT_TRUE(db.begin_transaction());
+    container.set(1, 42);
+    db.commit_transaction();
+
+    tools::db::stat_info si = AUTO_VAL_INIT(si);
+    ASSERT_TRUE(db.get_backend()->get_stat_info(si));
+    ASSERT_EQ(si.map_size, small_map);
+    ASSERT_TRUE(db.close());
+  }
+
+  {
+    tools::db::basic_db_accessor db(std::shared_ptr<tools::db::i_db_backend>(new tools::db::lmdb_db_backend), rw_lock);
+    ASSERT_TRUE(db.open(folder_name, large_map));
+    tools::db::cached_key_value_accessor<uint64_t, uint64_t, false, true> container(db);
+    ASSERT_TRUE(container.init("container"));
+
+    tools::db::stat_info si = AUTO_VAL_INIT(si);
+    ASSERT_TRUE(db.get_backend()->get_stat_info(si));
+    ASSERT_EQ(si.map_size, large_map);
+
+    ASSERT_TRUE(db.begin_transaction(true));
+    auto value = container.get(1);
+    ASSERT_TRUE(value.get());
+    ASSERT_EQ(*value, 42u);
+    db.commit_transaction();
+    ASSERT_TRUE(db.close());
+  }
+
+  boost::filesystem::remove_all(folder_name);
+}
 
 TEST(db_accessor_tests, dtor_without_init)
 {
