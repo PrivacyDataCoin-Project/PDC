@@ -83,7 +83,7 @@ namespace net_utils
     *
     */
     inline 
-    virtual bool update_in( std::string& piece_of_transfer)
+    virtual bool update_in( std::string& piece_of_transfer) override
     {  
 
       bool is_first_time_here = m_is_first_update_in;
@@ -199,7 +199,7 @@ namespace net_utils
     *
     */
     inline 
-    virtual void stop(std::string& OUT collect_remains)
+    virtual void stop(std::string& OUT collect_remains) override
     {
     }
   protected:
@@ -261,7 +261,7 @@ namespace net_utils
   {
     std::shared_ptr<abstract_callback_base> m_pcb;
 
-    virtual bool handle_target_data(std::string& piece_of_transfer)
+    virtual bool handle_target_data(std::string& piece_of_transfer) override
     {
       bool r = m_pcb->do_call(piece_of_transfer);
       piece_of_transfer.clear();
@@ -277,6 +277,13 @@ namespace net_utils
       m_pcb.reset(new abstract_callback<callback_t>(cb));
       return content_encoding_gzip::update_in(piece_of_transfer);
     }
+
+    // Keep the base stop(std::string&) visible. The callback overload below
+    // would otherwise hide it, which GCC reports as -Woverloaded-virtual.
+    // The empty body matches content_encoding_gzip::stop and Zano.
+    virtual void stop(std::string& OUT collect_remains) override
+    {}
+
     template<class callback_t>
     bool stop(callback_t cb)
     {return true;}
