@@ -8907,9 +8907,9 @@ void wallet2::sweep_below(size_t fake_outs_count, const currency::account_public
   ftp.unlock_time = 0;
 
   using try_construct_result_t = detail::sweep_trial_result;
-  constexpr auto rc_ok = try_construct_result_t::ok;
-  constexpr auto rc_too_few_outputs = try_construct_result_t::too_few;
-  constexpr auto rc_too_many_outputs = try_construct_result_t::too_many;
+  // Use enumerators directly, as Zano does with its local unscoped enum.
+  // Local constexpr aliases are variables: Clang treats capturing them as
+  // unnecessary, while MSVC rejects using them inside a lambda without a capture.
   auto get_result_t_str = [](try_construct_result_t t) -> const char*
     {
       switch (t)
@@ -8995,12 +8995,12 @@ void wallet2::sweep_below(size_t fake_outs_count, const currency::account_public
       }
 
       if (amount_swept <= fee)
-        return rc_too_few_outputs;
+        return try_construct_result_t::too_few;
 
       // Need at least one atomic unit per requested output or destination splitting cannot succeed.
       const uint64_t amount_to_send = amount_swept - fee;
       if (amount_to_send < outputs_min)
-        return rc_too_few_outputs;
+        return try_construct_result_t::too_few;
 
       // try to construct a transaction
 
@@ -9014,20 +9014,20 @@ void wallet2::sweep_below(size_t fake_outs_count, const currency::account_public
       catch (const error::wallet_internal_error&)
       {
         // e.g. amount too small to split into outputs_min after HF4 — let subset search try another prefix
-        return rc_too_few_outputs;
+        return try_construct_result_t::too_few;
       }
 
       if (ftp.prepared_destinations.size() > CURRENCY_TX_MAX_ALLOWED_OUTS)
-        return rc_too_many_outputs;
+        return try_construct_result_t::too_many;
 
       // Watch-only wallets skip finalize_transaction (no spend key), so estimate size here
       // before accepting a trial and later reserving inputs for an unsigned blob.
       // Use a conservative bound: ZC outs serialize to >=137 B each, plus proofs/headers floor.
       if (detail::estimate_sweep_tx_bytes(ftp.sources.size(), ftp.prepared_destinations.size(), max_fake_outs_count) >= CURRENCY_MAX_TRANSACTION_BLOB_SIZE)
-        return rc_too_many_outputs;
+        return try_construct_result_t::too_many;
 
       if (m_watch_only)
-        return rc_ok;
+        return try_construct_result_t::ok;
 
       currency::transaction tx = AUTO_VAL_INIT(tx);
       crypto::secret_key tx_key = AUTO_VAL_INIT(tx_key);
@@ -9037,26 +9037,26 @@ void wallet2::sweep_below(size_t fake_outs_count, const currency::account_public
       }
       catch (error::tx_too_big&)
       {
-        return rc_too_many_outputs;
+        return try_construct_result_t::too_many;
       }
       catch (error::tx_has_too_many_inputs&)
       {
-        return rc_too_many_outputs;
+        return try_construct_result_t::too_many;
       }
       catch (error::tx_has_too_many_outs&)
       {
-        return rc_too_many_outputs;
+        return try_construct_result_t::too_many;
       }
-      return rc_ok;
+      return try_construct_result_t::ok;
     };
 
   size_t st_index_upper_boundary = std::min(selected_transfers.size(), estimated_max_inputs);
   try_construct_result_t res = try_construct_tx(st_index_upper_boundary, ftp, amount_swept);
 
-  WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(res != rc_too_few_outputs, st_index_upper_boundary << " biggest unspent outputs have total amount of " << print_money_brief(amount_swept)
+  WLT_THROW_IF_FALSE_WALLET_CMN_ERR_EX(res != try_construct_result_t::too_few, st_index_upper_boundary << " biggest unspent outputs have total amount of " << print_money_brief(amount_swept)
     << " which is less than required fee: " << print_money_brief(fee) << ", transaction cannot be constructed");
 
-  if (res == rc_too_many_outputs)
+  if (res == try_construct_result_t::too_many)
   {
     WLT_LOG_L1("sweep_below: first try of try_construct_tx(" << st_index_upper_boundary << ") returned " << get_result_t_str(res));
     currency::finalize_tx_param ftp_ok{};
@@ -9065,7 +9065,7 @@ void wallet2::sweep_below(size_t fake_outs_count, const currency::account_public
     {
       const auto trial = try_construct_tx(count, ftp, amount_swept);
       WLT_LOG_L1("sweep_below: try_construct_tx(" << count << ") returned " << get_result_t_str(trial));
-      if (trial == rc_ok)
+      if (trial == try_construct_result_t::ok)
       {
         ftp_ok = ftp;
         amount_swept_ok = amount_swept;
