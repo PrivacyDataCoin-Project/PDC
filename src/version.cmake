@@ -1,10 +1,13 @@
 # Resolve BUILD_COMMIT_ID for src/version.h.in (@VERSION@).
-# Prefer a short hash from `git describe --match vX.Y.Z`; if that fails (no
-# matching tag) or the regex yields nothing, fall back to rev-parse so the
+# Prefer a short hash from `git describe --tags --long --match vX.Y.Z`. --tags
+# is required because release tags such as v3.3.6 are lightweight, and plain
+# `git describe --match` ignores unannotated tags. --long is required because
+# an exact tag otherwise prints only the tag name, with no -g<hash>. If
+# describe fails or the regex yields nothing, fall back to rev-parse so the
 # version string never ends up as "3.2.0.13[]".
 
 execute_process(
-  COMMAND "${GIT}" describe --dirty --match "v${VERSION}"
+  COMMAND "${GIT}" describe --tags --long --dirty --match "v${VERSION}"
   RESULT_VARIABLE RET
   OUTPUT_VARIABLE DESCRIPTION
   OUTPUT_STRIP_TRAILING_WHITESPACE
@@ -13,7 +16,8 @@ execute_process(
 
 set(_commit "")
 if(NOT RET)
-  string(REGEX MATCH "[^0-9a-f]([0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f])[0-9a-f]*(-dirty)?" STUB_VAR "${DESCRIPTION}")
+  # git describe emits the abbreviated object name after "-g".
+  string(REGEX MATCH "-g([0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f])[0-9a-f]*(-dirty)?$" STUB_VAR "${DESCRIPTION}")
   set(_commit "${CMAKE_MATCH_1}${CMAKE_MATCH_2}")
 endif()
 

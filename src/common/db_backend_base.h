@@ -5,6 +5,8 @@
 
 #pragma once
 
+#include "os_defenitions.h"
+
 #ifndef ENV32BIT
 #define CACHE_SIZE uint64_t(uint64_t(1UL * 128UL) * 1024UL * 1024UL * 1024UL)
 #else

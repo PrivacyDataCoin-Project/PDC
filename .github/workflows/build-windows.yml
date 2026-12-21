@@ -370,7 +370,6 @@ jobs:
             '-DOPENSSL_MSVC_STATIC_RT=FALSE',
             '-DCMAKE_POLICY_VERSION_MINIMUM=3.5',
             "-DBOOST_ROOT=$env:DEPS_DIR\boost",
-            "-DBOOST_LIBRARYDIR=$env:DEPS_DIR\boost\lib",
             "-DOPENSSL_ROOT_DIR=$env:DEPS_DIR\openssl"
           )
           if ($buildGui -eq 'TRUE') {

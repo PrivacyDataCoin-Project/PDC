@@ -897,6 +897,7 @@ void wallets_manager::init_wallet_entry(wallet_vs_options& wo, uint64_t id)
   wo.m_pproxy_diagnostig_info = m_rpc_proxy->get_proxy_diagnostic_info();
   wo.pview = m_pview;  
   wo.has_related_alias_in_unconfirmed = false;
+  wo.long_refresh_in_progress = false;
   wo.rpc_wrapper.reset(new tools::wallet_rpc_server(wo.w.unlocked_get()));
   if (m_remote_node_mode)
   {
@@ -1967,10 +1968,15 @@ std::string wallets_manager::get_wallet_restore_info(uint64_t wallet_id, std::st
 {
   GET_WALLET_OPT_BY_ID(wallet_id, wo);
 
-  if (wo.wallet_state != view::wallet_status_info::wallet_state_ready || (wo.w_cb ? wo.w_cb->long_refresh_in_progress.load() : wo.long_refresh_in_progress.load()))
+  // The seed is local account data. The GUI asks for it right after a wallet is
+  // generated or opened, including while the daemon is still syncing, and it
+  // retries CORE_BUSY without showing an error. Reading through the wallet lock
+  // would also wait for a long refresh.
+  std::shared_ptr<tools::wallet2> wallet = wo.w.unlocked_get();
+  if (!wallet)
     return API_RETURN_CODE_CORE_BUSY;
 
-  seed_phrase = wo.w->get()->get_account().get_seed_phrase(seed_password);
+  seed_phrase = wallet->get_account().get_seed_phrase(seed_password);
 
   return API_RETURN_CODE_OK;
 }
@@ -2002,6 +2008,13 @@ std::string wallets_manager::run_wallet(uint64_t wallet_id)
   GET_WALLET_OPT_BY_ID(wallet_id, wo);
   if (!wo.major_stop && !wo.miner_thread.joinable())
   {
+    // The worker begins with a refresh, and the wallet stays busy until that
+    // first refresh finishes. Set the flag here so a request that arrives
+    // before the worker's first timeslice is not answered as if the wallet
+    // were already in sync.
+    wo.long_refresh_in_progress = true;
+    if (wo.w_cb)
+      wo.w_cb->long_refresh_in_progress = true;
     wo.miner_thread = std::thread(boost::bind(&wallets_manager::wallet_vs_options::worker_func, &wo));
   }  
   return API_RETURN_CODE_OK;
@@ -2293,6 +2306,10 @@ void wallets_manager::wallet_vs_options::worker_func()
   epee::math_helper::once_a_time_seconds<TX_POOL_SCAN_INTERVAL> scan_pool_interval;
   epee::math_helper::once_a_time_seconds<2> pos_minin_interval;
   view::wallet_status_info wsi = AUTO_VAL_INIT(wsi);
+  wallet_state = wsi.wallet_state = view::wallet_status_info::wallet_state_synchronizing;
+  long_refresh_in_progress = true;
+  if (w_cb)
+    w_cb->long_refresh_in_progress = true;
   while (!major_stop)
   {
     stop_for_refresh = false;
@@ -2356,6 +2373,12 @@ void wallets_manager::wallet_vs_options::worker_func()
             last_wallet_synch_height = 0;
           else
             last_wallet_synch_height = static_cast<uint64_t>(*plast_daemon_height);
+        }
+        else
+        {
+          long_refresh_in_progress = false;
+          if (w_cb)
+            w_cb->long_refresh_in_progress = false;
         }
 
         scan_pool_interval.do_call([&](){

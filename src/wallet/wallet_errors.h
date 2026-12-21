@@ -78,7 +78,7 @@ namespace tools
         return ss.str();
       }
 
-      virtual const char* what() const noexcept
+      virtual const char* what() const noexcept override
       {
         m_what = to_string();
         return m_what.c_str();
@@ -395,7 +395,7 @@ namespace tools
         : transfer_error(std::move(loc), API_RETURN_CODE_MISSING_ZC_INPUTS)
       {}      
 
-      virtual const char* what() const noexcept
+      virtual const char* what() const noexcept override
       {
         return API_RETURN_CODE_MISSING_ZC_INPUTS;
       }
@@ -427,7 +427,7 @@ namespace tools
         return ss.str();
       }
 
-      virtual const char* what() const noexcept
+      virtual const char* what() const noexcept override
       {
         return API_RETURN_CODE_NOT_ENOUGH_OUTPUTS_FOR_MIXING;
       }
@@ -585,7 +585,7 @@ namespace tools
       {
         return API_RETURN_CODE_TX_IS_TOO_BIG;
       }
-      virtual const char* what() const noexcept
+      virtual const char* what() const noexcept override
       {
         return API_RETURN_CODE_TX_IS_TOO_BIG;
       }
@@ -613,7 +613,7 @@ namespace tools
         return API_RETURN_CODE_TX_HAS_TOO_MANY_OUTPUTS;
       }
 
-      virtual const char* what() const noexcept
+      virtual const char* what() const noexcept override
       {
         return API_RETURN_CODE_TX_HAS_TOO_MANY_OUTPUTS;
       }
@@ -642,7 +642,7 @@ namespace tools
         return API_RETURN_CODE_TX_HAS_TOO_MANY_INPUTS;
       }
 
-      virtual const char* what() const noexcept
+      virtual const char* what() const noexcept override
       {
         return API_RETURN_CODE_TX_HAS_TOO_MANY_INPUTS;
       }
