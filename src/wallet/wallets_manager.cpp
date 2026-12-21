@@ -1968,10 +1968,15 @@ std::string wallets_manager::get_wallet_restore_info(uint64_t wallet_id, std::st
 {
   GET_WALLET_OPT_BY_ID(wallet_id, wo);
 
-  if (wo.wallet_state != view::wallet_status_info::wallet_state_ready || (wo.w_cb ? wo.w_cb->long_refresh_in_progress.load() : wo.long_refresh_in_progress.load()))
+  // The seed is local account data. The GUI asks for it right after a wallet is
+  // generated or opened, including while the daemon is still syncing, and it
+  // retries CORE_BUSY without showing an error. Reading through the wallet lock
+  // would also wait for a long refresh.
+  std::shared_ptr<tools::wallet2> wallet = wo.w.unlocked_get();
+  if (!wallet)
     return API_RETURN_CODE_CORE_BUSY;
 
-  seed_phrase = wo.w->get()->get_account().get_seed_phrase(seed_password);
+  seed_phrase = wallet->get_account().get_seed_phrase(seed_password);
 
   return API_RETURN_CODE_OK;
 }

@@ -83,18 +83,14 @@ namespace misc_utils
         return -1;
       }
 
-      inline int decode_byte_escape(const char* current, const char* end)
-      {
-        if (end - current < 4 || current[0] != '\\' || current[1] != 'x')
-          return -1;
-
-        const int high = hex_digit(current[2]);
-        const int low = hex_digit(current[3]);
-        return high >= 0 && low >= 0 ? (high << 4) | low : -1;
-      }
     }
 
-    // the byte layer uses one marker, \xHH,protect a literal marker by spelling its backslash as \x5C before applying json escaping
+    // JSON strings keep the standard escapes. Valid UTF-8 is written as \uXXXX
+    // so the document stays ASCII. Bytes that are not valid UTF-8 are copied as
+    // is, matching the 3.3.6 writer and keeping a binary round-trip without a
+    // private \xHH marker. A private marker would change literal \xHH text
+    // produced by standard JSON clients, including Windows paths such as
+    // C:\x64\wallet.pdc after JSON.stringify.
     inline std::string transform_to_json_escape_sequence(const std::string& str)
     {
       std::string result;
@@ -106,8 +102,8 @@ namespace misc_utils
         const unsigned char byte = *current;
         if (byte >= 0x20 && byte <= 0x7e)
         {
-          if (*current == '\\') // if backslash, check if it a byte escape
-            result += detail::decode_byte_escape(current, end) >= 0 ? R"(\\x5C)" : R"(\\)";
+          if (*current == '\\')
+            result += R"(\\)";
           else if (*current == '"')
             result += "\\\"";
           else
@@ -120,11 +116,7 @@ namespace misc_utils
         const auto value = boost::locale::utf::utf_traits<char>::decode(next, end); // try to read utf8
         if (value == boost::locale::utf::illegal || value == boost::locale::utf::incomplete)
         {
-          //just save as this byte using \xHH notation
-          //std::string byte = "\xA6" // just one byte A6
-          result += R"(\\x)";                   // \\x
-          result.push_back(hex_map[byte >> 4]); // \\xA
-          result.push_back(hex_map[byte & 0xf]);// \\xA6
+          result.push_back(static_cast<char>(byte));
           ++current;
           continue;
         }
@@ -259,31 +251,6 @@ namespace misc_utils
         }
         if (it == buf_end)
           ASSERT_MES_AND_THROW("Failed to match string in json entry: " << std::string(star_end_string, buf_end));
-
-        // decode markers in place after JSON unescaping
-        // \x5CxA6 -> literal \xA6: decode \x5C and continue reading at xA6
-        // \\xA6 -> bytes 5C A6: copy the first backslash, then decode the marker
-        size_t read = val.find('\\');
-        if (read == std::string::npos)
-          return;
-
-        const char* const input = val.data();
-        const char* const end = input + val.size();
-        size_t write = read; // keep prefix before the first backslash
-        while (input + read != end)
-        {
-          const int byte = detail::decode_byte_escape(input + read, end);
-          if (byte >= 0)
-          {
-            val[write++] = static_cast<char>(byte);
-            read += 4; // consume entire \xHH marker
-          }
-          else
-          {
-            val[write++] = input[read++];
-          }
-        }
-        val.resize(write); // A6 78 41 36 -> A6 when write == 1
       }
       inline bool match_string(std::string::const_iterator& star_end_string, std::string::const_iterator buf_end, std::string& val)
       {

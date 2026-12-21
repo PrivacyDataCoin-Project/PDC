@@ -1,12 +1,13 @@
 # Resolve BUILD_COMMIT_ID for src/version.h.in (@VERSION@).
-# Prefer a short hash from `git describe --tags --match vX.Y.Z`. --tags is
-# required because release tags such as v3.3.6 are lightweight, and plain
-# `git describe --match` ignores unannotated tags. If describe fails or the
-# regex yields nothing, fall back to rev-parse so the version string never
-# ends up as "3.2.0.13[]".
+# Prefer a short hash from `git describe --tags --long --match vX.Y.Z`. --tags
+# is required because release tags such as v3.3.6 are lightweight, and plain
+# `git describe --match` ignores unannotated tags. --long is required because
+# an exact tag otherwise prints only the tag name, with no -g<hash>. If
+# describe fails or the regex yields nothing, fall back to rev-parse so the
+# version string never ends up as "3.2.0.13[]".
 
 execute_process(
-  COMMAND "${GIT}" describe --tags --dirty --match "v${VERSION}"
+  COMMAND "${GIT}" describe --tags --long --dirty --match "v${VERSION}"
   RESULT_VARIABLE RET
   OUTPUT_VARIABLE DESCRIPTION
   OUTPUT_STRIP_TRAILING_WHITESPACE

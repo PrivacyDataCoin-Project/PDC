@@ -68,7 +68,7 @@ static std::string json_document(const std::string& escaped)
   return "{\r\n  \"str\": \"" + escaped + "\"\r\n}";
 }
 
-// "str" as seen by a JSON parser that knows nothing about \xHH markers
+// "str" as seen by a standard JSON parser
 static std::string standard_reader(const std::string& json)
 {
   std::istringstream stream(json);
@@ -110,35 +110,35 @@ TEST(portable_storage_tests, json_string_escaping)
     {"\xC2\xA6", R"(\u00A6)"},
     {"\xF0\x9F\x98\x80", R"(\uD83D\uDE00)"},
     // not UTF-8: a stray byte, truncated sequences, overlongs, a surrogate, a value above U+10FFFF
-    {"\xA6", R"(\\xA6)"},
-    {"\xC2\xA6\xA6", R"(\u00A6\\xA6)"},
-    {"\xE2\x82", R"(\\xE2\\x82)"},
-    {"\xF0\x9F\x98", R"(\\xF0\\x9F\\x98)"},
-    {"\xC0\xAF", R"(\\xC0\\xAF)"},
-    {"\xE0\x9F\xBF", R"(\\xE0\\x9F\\xBF)"},
-    {"\xED\xA0\x80", R"(\\xED\\xA0\\x80)"},
-    {"\xF4\x90\x80\x80", R"(\\xF4\\x90\\x80\\x80)"},
-    // text that reads as a marker gets its backslash spelled as \x5C
-    {R"(\xA6)", R"(\\x5CxA6)"},
-    {R"(\\xA6)", R"(\\\\x5CxA6)"},
-    {R"(\\\xA6)", R"(\\\\\\x5CxA6)"},
-    {R"(\x00\xa6\xAf\xA6F)", R"(\\x5Cx00\\x5Cxa6\\x5CxAf\\x5CxA6F)"},
-    {std::string(R"(\x5C)") + "\xA6", R"(\\x5Cx5C\\xA6)"},
-    // a backslash that does not start a marker is only JSON-escaped
+    {"\xA6", "\xA6"},
+    {"\xC2\xA6\xA6", std::string(R"(\u00A6)") + "\xA6"},
+    {"\xE2\x82", "\xE2\x82"},
+    {"\xF0\x9F\x98", "\xF0\x9F\x98"},
+    {"\xC0\xAF", "\xC0\xAF"},
+    {"\xE0\x9F\xBF", "\xE0\x9F\xBF"},
+    {"\xED\xA0\x80", "\xED\xA0\x80"},
+    {"\xF4\x90\x80\x80", "\xF4\x90\x80\x80"},
+    // literal \xHH text is ordinary JSON text, including Windows path fragments
+    {R"(\xA6)", R"(\\xA6)"},
+    {R"(\\xA6)", R"(\\\\xA6)"},
+    {R"(\\\xA6)", R"(\\\\\\xA6)"},
+    {R"(\x00\xa6\xAf\xA6F)", R"(\\x00\\xa6\\xAf\\xA6F)"},
+    {std::string(R"(\x5C)") + "\xA6", std::string(R"(\\x5C)") + "\xA6"},
     {R"(\xZZ)", R"(\\xZZ)"},
     {R"(\X41\xA\xG1\)", R"(\\X41\\xA\\xG1\\)"},
-    {"\\\xA6", R"(\\\\xA6)"},
-    {"\\\\\xA6", R"(\\\\\\xA6)"},
+    {"\\\xA6", std::string(R"(\\)") + "\xA6"},
+    {"\\\\\xA6", std::string(R"(\\\\)") + "\xA6"},
     {std::string(R"(\x)") + "\xEF\xBC\xA1" + "6", R"(\\x\uFF216)"}
   };
   for (const auto& [bytes, escaped] : cases)
   {
-    SCOPED_TRACE(escaped);
+    SCOPED_TRACE(epee::string_tools::buff_to_hex(bytes));
     test_struct_1 sent{}, received{};
     sent.str = bytes;
     const std::string json = epee::serialization::store_t_to_json(sent);
     ASSERT_EQ(json_document(escaped), json);
-    ASSERT_NO_THROW(standard_reader(json));
+    if (is_valid_utf8(bytes))
+      ASSERT_EQ(bytes, standard_reader(json));
     ASSERT_TRUE(epee::serialization::load_t_from_json(received, json));
     ASSERT_EQ(bytes, received.str);
   }
@@ -155,7 +155,7 @@ TEST(portable_storage_tests, json_string_escaping_single_bytes)
     if (b < 0x20 || b == 0x7f)
       expected = "\\u00" + digits;
     else if (b >= 0x80)
-      expected = "\\\\x" + digits;
+      expected = std::string(1, static_cast<char>(b));
     else if (b == '"' || b == '\\')
       expected.insert(0, 1, '\\');
     EXPECT_EQ(expected, json_escape(std::string(1, static_cast<char>(b))));
@@ -189,29 +189,30 @@ TEST(portable_storage_tests, json_string_unescaping_match_string2)
   }
 }
 
-TEST(portable_storage_tests, json_string_unescaping_byte_markers)
+TEST(portable_storage_tests, json_string_unescaping_keeps_x_literals)
 {
   const std::pair<std::string, std::string> cases[] = {
-    {R"(\\xA6)", "\xA6"},
-    {R"(\\x00\\xff)", std::string("\0\xFF", 2)},
-    {R"(\\x41\\xAf\\xaF\\x414)", std::string("A\xAF\xAF") + "A4"},
-    {R"(\\x004)", std::string("\0" "4", 2)},
-    // any JSON spelling of the same characters is a marker
-    {R"(\u005C\u0078\u0041\u0036)", "\xA6"},
-    {R"(\u005CxA6)", "\xA6"},
-    // a decoded backslash is not scanned again
-    {R"(\\x5CxA6)", R"(\xA6)"},
-    {R"(\\x5Cx5C)", R"(\x5C)"},
-    {R"(\\x5C\\x41)", R"(\A)"},
-    {R"(\\\\x5CxA6)", R"(\\xA6)"},
-    // a backslash that does not start a marker is kept
+    {R"(\\xA6)", R"(\xA6)"},
+    {R"(\\x00\\xff)", R"(\x00\xff)"},
+    {R"(\\x41\\xAf\\xaF\\x414)", R"(\x41\xAf\xaF\x414)"},
+    {R"(\\x004)", R"(\x004)"},
+    // any JSON spelling of the same characters stays literal text
+    {R"(\u005C\u0078\u0041\u0036)", R"(\xA6)"},
+    {R"(\u005CxA6)", R"(\xA6)"},
+    {R"(\\x5CxA6)", R"(\x5CxA6)"},
+    {R"(\\x5Cx5C)", R"(\x5Cx5C)"},
+    {R"(\\x5C\\x41)", R"(\x5C\x41)"},
+    {R"(\\\\x5CxA6)", R"(\\x5CxA6)"},
     {R"(\\\\)", R"(\\)"},
-    {R"(\u005C\u005CxA6)", "\\\xA6"},
-    {R"(\\\\\\xA6)", "\\\\\xA6"},
+    {R"(\u005C\u005CxA6)", R"(\\xA6)"},
+    {R"(\\\\\\xA6)", R"(\\\xA6)"},
     {R"(\\X41\\xG1\\xA\\)", R"(\X41\xG1\xA\)"},
     {R"(\\x\uFF216)", std::string(R"(\x)") + "\xEF\xBC\xA1" + "6"},
     {R"(\\x)", R"(\x)"},
-    {R"(\\x4)", R"(\x4)"}
+    {R"(\\x4)", R"(\x4)"},
+    {R"(C:\\x64\\wallet.pdc)", R"(C:\x64\wallet.pdc)"},
+    {R"(C:\\Users\\Alice\\x64\\wallet.pdc)", R"(C:\Users\Alice\x64\wallet.pdc)"},
+    {R"(ab\\x41cd)", R"(ab\x41cd)"}
   };
   for (const auto& [escaped, bytes] : cases)
   {
@@ -269,8 +270,7 @@ TEST(portable_storage_tests, json_released_writer_compatibility)
     {raw_bytes, raw_bytes},
     {R"(https:\\\/\\\/example.org\/)", R"(https:\/\/example.org/)"},
     {R"(\\\\)", R"(\\)"},
-    // the only difference: released-writer text that spells a marker is read as a byte
-    {R"(\\x41)", "A"}
+    {R"(\\x41)", R"(\x41)"}
   };
   for (const auto& [escaped, bytes] : cases)
   {
@@ -279,7 +279,7 @@ TEST(portable_storage_tests, json_released_writer_compatibility)
   }
 }
 
-TEST(portable_storage_tests, json_marker_in_keys_and_array_values)
+TEST(portable_storage_tests, json_x_literal_in_keys_and_array_values)
 {
   const std::string byte = "\xA6", literal = R"(\xA6)";
   epee::serialization::portable_storage sent, received;
@@ -290,7 +290,6 @@ TEST(portable_storage_tests, json_marker_in_keys_and_array_values)
 
   std::string wire;
   ASSERT_TRUE(sent.dump_as_json(wire));
-  EXPECT_NE(std::string::npos, wire.find(R"("\\x5CxA6":)"));
   EXPECT_NE(std::string::npos, wire.find(R"("\\xA6":)"));
   ASSERT_TRUE(received.load_from_json(wire));
   std::string value;
@@ -301,6 +300,38 @@ TEST(portable_storage_tests, json_marker_in_keys_and_array_values)
   EXPECT_EQ(literal, value);
   ASSERT_TRUE(received.get_next_value(array, value));
   EXPECT_EQ(byte, value);
+}
+
+TEST(portable_storage_tests, json_standard_client_x_literals)
+{
+  const std::string cases[] = {
+    R"(C:\x64\wallet.pdc)",
+    R"(C:\Users\Alice\x64\wallet.pdc)",
+    R"(C:\Users\Alice\Desktop\wallet.pdc)",
+    R"(ab\x41cd)"
+  };
+  for (const auto& text : cases)
+  {
+    SCOPED_TRACE(text);
+    // JSON.stringify writes a backslash as \\ and leaves the rest of \xHH intact.
+    std::string escaped;
+    for (const char ch : text)
+    {
+      if (ch == '\\' || ch == '"')
+        escaped.push_back('\\');
+      escaped.push_back(ch);
+    }
+    EXPECT_EQ(text, json_unescape(escaped));
+
+    test_struct_1 sent{}, received{};
+    sent.str = text;
+    const std::string json = epee::serialization::store_t_to_json(sent);
+    ASSERT_EQ(text, standard_reader(json));
+    ASSERT_TRUE(epee::serialization::load_t_from_json(received, json));
+    EXPECT_EQ(text, received.str);
+    ASSERT_TRUE(epee::serialization::load_t_from_json(received, json_document(escaped)));
+    EXPECT_EQ(text, received.str);
+  }
 }
 
 TEST(portable_storage_tests, json_pod_as_blob_round_trip)
@@ -339,8 +370,7 @@ TEST(portable_storage_tests, json_standard_reader_view)
 {
   const std::pair<std::string, std::string> cases[] = {
     {"caf\xC3\xA9 a\\b \"q\"", "caf\xC3\xA9 a\\b \"q\""},
-    {"caf\xE9", R"(caf\xE9)"},
-    {R"(caf\xE9)", R"(caf\x5CxE9)"}
+    {R"(caf\xE9)", R"(caf\xE9)"}
   };
   for (const auto& [bytes, view] : cases)
   {
@@ -397,18 +427,18 @@ static void check_json_byte_string_round_trip(const std::string& input)
 {
   SCOPED_TRACE(epee::string_tools::buff_to_hex(input));
   const std::string escaped = json_escape(input);
-  ASSERT_TRUE(std::all_of(escaped.begin(), escaped.end(), [](unsigned char c) { return c >= 0x20 && c <= 0x7e; }));
   ASSERT_EQ(input, json_unescape(escaped));
 
   test_struct_1 original{}, decoded{};
   original.str = input;
   const std::string json = epee::serialization::store_t_to_json(original);
   ASSERT_EQ(json_document(escaped), json);
-  // valid UTF-8 text reaches a standard reader unchanged, unless the text itself spells a marker
-  if (is_valid_utf8(input) && input.find(R"(\x)") == std::string::npos)
+  // valid UTF-8 text, including a literal \xHH, reaches a standard reader unchanged
+  if (is_valid_utf8(input))
+  {
+    ASSERT_TRUE(std::all_of(escaped.begin(), escaped.end(), [](unsigned char c) { return c >= 0x20 && c <= 0x7e; }));
     ASSERT_EQ(input, standard_reader(json));
-  else
-    ASSERT_NO_THROW(standard_reader(json));
+  }
   ASSERT_TRUE(epee::serialization::load_t_from_json(decoded, json));
   ASSERT_EQ(input, decoded.str);
 }
@@ -419,7 +449,7 @@ TEST(portable_storage_tests, json_byte_string_round_trip)
     ASSERT_NO_FATAL_FAILURE(check_json_byte_string_round_trip(input));
 }
 
-TEST(portable_storage_tests, json_marker_alphabet_round_trip)
+TEST(portable_storage_tests, json_x_literal_alphabet_round_trip)
 {
   const std::vector<std::string> alphabet = {"\\", "x", "X", "5", "C", "c", "A", "6", "\"", "/", "u", "0", " ", "\n", std::string(1, '\0'), "\x7F",
     "\xA6", "\xC3", "\xA9", "\xE2\x80\x94", "\xF0\x9F\x98\x80"};
