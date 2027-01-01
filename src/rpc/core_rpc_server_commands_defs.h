@@ -356,6 +356,11 @@ namespace currency
     DOC_COMMAND("Retrieves information about outputs in recent blocks that are targeted for the given address with the corresponding secret view key.")
   
     static constexpr uint64_t blocks_limit_default = 5;
+    static constexpr size_t pool_scan_tx_limit = 512;
+    static constexpr bool should_scan_mempool(size_t tx_count) noexcept
+    {
+      return tx_count <= pool_scan_tx_limit;
+    }
 
     struct request
     {
