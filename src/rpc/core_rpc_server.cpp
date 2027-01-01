@@ -1912,7 +1912,11 @@ namespace currency
 
     // get pool transactions
     std::list<transaction> pool_txs;
-    LOCAL_CHECK_INT_ERR(m_core.get_tx_pool().get_transactions(pool_txs), "cannot get txs from pool");
+    const auto& pool = m_core.get_tx_pool();
+    if (COMMAND_RPC_FIND_OUTS_IN_RECENT_BLOCKS::should_scan_mempool(pool.get_transactions_count()))
+    {
+      LOCAL_CHECK_INT_ERR(pool.get_transactions(pool_txs), "cannot get txs from pool");
+    }
 
     // processor lambda
     auto process_tx = [&](const transaction& tx, const crypto::hash& tx_id, const int64_t height) {
