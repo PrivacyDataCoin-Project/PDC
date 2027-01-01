@@ -45,8 +45,12 @@ TEST(bare_decoy_batch_planner, pdc_bare_outputs_snapshot_matches_pdc_export)
   EXPECT_EQ(m.at(900000000000ULL), 1ULL);
   // every other bucket is degenerate on PDC (HF4 @ 100 freezes the bare set)
   for (const auto& kv : m)
+  {
     if (kv.first != 1000000000000ULL)
+    {
       EXPECT_EQ(kv.second, 1ULL) << "amount " << kv.first;
+    }
+  }
   // gate behaviour on the real snapshot: only the 1e12 bucket can serve a ring
   EXPECT_TRUE(bare_candidates_viable(1000000000000ULL, 99, m));
   EXPECT_FALSE(bare_candidates_viable(1000000000000ULL, 100, m));

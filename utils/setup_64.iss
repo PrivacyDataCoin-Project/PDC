@@ -20,7 +20,7 @@ AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}
 AppUpdatesURL={#MyAppURL}
-DefaultDirName={pf64}\{#MyAppName}
+DefaultDirName={autopf64}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 UsePreviousAppDir=no
 OutputBaseFilename=setup
@@ -28,11 +28,11 @@ Compression=lzma
 SolidCompression=yes
 SignedUninstaller=no
 ChangesAssociations=yes
-ArchitecturesInstallIn64BitMode=x64
+ArchitecturesInstallIn64BitMode=x64os
 WizardImageFile=../resources/installer_bg_164x313.bmp
 ;WizardSmallImageFile=../resources/icon.bmp
 PrivilegesRequired=poweruser
-ArchitecturesAllowed=x64
+ArchitecturesAllowed=x64os
 ;SetupIconFile=../resources/app.ico
 AppMutex=PDC_instance
 UninstallDisplayIcon={app}\{#MyAppExeName}
@@ -81,7 +81,7 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChang
 
 [UninstallDelete]
 ;This works only if it is installed in default location
-Type: filesandordirs; Name: "{pf64}\{#MyAppName}"
+Type: filesandordirs; Name: "{autopf64}\{#MyAppName}"
 ;This works if it is installed in custom location
 Type: files; Name: "{app}\*";
 Type: filesandordirs; Name: "{app}"

@@ -245,46 +245,6 @@ static std::optional<asset_operation_descriptor> deserialize(serialization_metho
   return {};
 }
 
-static std::string get_string_presentation(const std::string& data)
-{
-  std::string presentation{};
-
-  for (int position{}; position < data.size(); ++position)
-  {
-    const auto character{static_cast<unsigned char>(data.at(position))};
-
-    if (std::isprint(character))
-    {
-      presentation += '\'';
-
-      if (character == '\'')
-      {
-        presentation += '\\';
-      }
-
-      presentation += character;
-      presentation += '\'';
-    }
-
-    else
-    {
-      std::stringstream stream{};
-
-      presentation += "\'\\x";
-      stream << std::hex << std::setw(2) << std::setfill('0') << static_cast<uint16_t>(character);
-      presentation += stream.str();
-      presentation += '\'';
-    }
-
-    if (position < data.size() - 1)
-    {
-      presentation += ", ";
-    }
-  }
-
-  return presentation;
-}
-
 TEST(multiassets, get_or_calculate_asset_id_undefined)
 {
   bool success{};
