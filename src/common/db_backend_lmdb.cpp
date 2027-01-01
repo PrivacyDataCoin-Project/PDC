@@ -343,11 +343,17 @@ namespace tools
       CHECK_AND_ASSERT_MESS_LMDB_DB(res, false, "Unable to mdb_put");
       return true;
     }
-    bool lmdb_db_backend::enumerate(container_handle h, i_db_callback* pcb)
+    bool lmdb_db_backend::enumerate(container_handle h, i_db_callback* pcb, const char* start_key, size_t start_key_size, bool use_start_key)
     {
       CHECK_AND_ASSERT_MES(pcb, false, "null capback ptr passed to enumerate");
+      CHECK_AND_ASSERT_MES(!use_start_key || start_key, false, "null start key passed to enumerate");
       MDB_val key = AUTO_VAL_INIT(key);
       MDB_val data = AUTO_VAL_INIT(data);
+      if (use_start_key)
+      {
+        key.mv_data = const_cast<char*>(start_key);
+        key.mv_size = start_key_size;
+      }
 
       bool need_to_commit = false;
       if (!have_tx())
@@ -361,19 +367,19 @@ namespace tools
       CHECK_AND_ASSERT_MES(cursor_ptr, false, "cursor_ptr is null after mdb_cursor_open");
 
       uint64_t count = 0;
-      do
+      MDB_cursor_op op = use_start_key ? MDB_SET_RANGE : MDB_FIRST;
+      while ((res = mdb_cursor_get(cursor_ptr, &key, &data, op)) == MDB_SUCCESS)
       {
-        int res = mdb_cursor_get(cursor_ptr, &key, &data, MDB_NEXT);
-        if (res == MDB_NOTFOUND)
-          break;
         if (!pcb->on_enum_item(count, key.mv_data, key.mv_size, data.mv_data, data.mv_size))
           break;
         count++;
-      } while (cursor_ptr);
+        op = MDB_NEXT;
+      }
 
       mdb_cursor_close(cursor_ptr);
       if (need_to_commit)
         commit_transaction();
+      CHECK_AND_ASSERT_MES(res == MDB_SUCCESS || res == MDB_NOTFOUND, false, "[DB ERROR]:(" << res << ")" << mdb_strerror(res) << ", [message]: Unable to enumerate database");
       return true;
     }
 

@@ -4,13 +4,34 @@
 
 #pragma once
 
-
+#include <optional>
+#include <utility>
 #include "wallet2.h"
 #include "view_iface.h"
+#include "string_coding.h"
 
 
 namespace tools
 {
+
+  inline bool apply_base64_password(const std::optional<std::string>& encoded, std::string& password)
+  {
+    if (!encoded)
+      return true;
+
+    std::string decoded = epee::string_encoding::base64_decode(*encoded);
+    if (epee::string_encoding::base64_encode(decoded) != *encoded)
+      return false;
+    password = std::move(decoded);
+    return true;
+  }
+
+  inline bool apply_base64_seed_password(const std::optional<std::string>& encoded, std::string& password)
+  {
+    if (encoded && encoded->empty() && !password.empty())
+      return false;
+    return apply_base64_password(encoded, password);
+  }
 
   inline uint64_t get_native_entry_balance(const std::list<tools::wallet_public::asset_balance_entry>& balances)
   {

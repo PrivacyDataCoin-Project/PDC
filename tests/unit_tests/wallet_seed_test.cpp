@@ -10,6 +10,44 @@
 #include "currency_core/account.h"
 #include "currency_core/currency_format_utils.h"
 #include "common/mnemonic-encoding.h"
+#include "wallet/wallet_helpers.h"
+
+TEST(wallet_seed, base64_password_round_trip_preserves_bytes)
+{
+  const unsigned char raw_bytes[] = {0x00, 0xff, 0x80, 'p', 'd', 'c'};
+  const std::string original(reinterpret_cast<const char*>(raw_bytes), sizeof(raw_bytes));
+  const auto encoded = std::optional<std::string>(epee::string_encoding::base64_encode(original));
+  std::string password = "legacy";
+
+  ASSERT_TRUE(tools::apply_base64_password(encoded, password));
+  EXPECT_EQ(original, password);
+}
+
+TEST(wallet_seed, base64_password_rejects_noncanonical_input)
+{
+  std::string password = "legacy";
+  EXPECT_FALSE(tools::apply_base64_password(std::optional<std::string>("YQ"), password));
+  EXPECT_EQ("legacy", password);
+}
+
+TEST(wallet_seed, empty_base64_seed_password_does_not_clear_legacy_value)
+{
+  std::string password = "protected";
+  EXPECT_FALSE(tools::apply_base64_seed_password(std::optional<std::string>(""), password));
+  EXPECT_EQ("protected", password);
+}
+
+TEST(wallet_seed, base64_password_request_field_deserializes)
+{
+  view::open_wallet_request request = AUTO_VAL_INIT(request);
+  ASSERT_TRUE(epee::serialization::load_t_from_json(
+    request,
+    R"({"pass":"","pass_base64":"AA==","path":"wallet","txs_to_return":0,"exclude_mining_txs":false})"));
+
+  std::string password;
+  ASSERT_TRUE(tools::apply_base64_password(request.pass_base64, password));
+  EXPECT_EQ(std::string(1, '\0'), password);
+}
 
 TEST(wallet_seed, binary2text_empty_and_zero_word)
 {

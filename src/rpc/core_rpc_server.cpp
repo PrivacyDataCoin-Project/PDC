@@ -1200,7 +1200,14 @@ namespace currency
   bool core_rpc_server::on_get_assets_list(const COMMAND_RPC_GET_ASSETS_LIST::request& req, COMMAND_RPC_GET_ASSETS_LIST::response& res, connection_context& cntx)
   {
     CHECK_CORE_READY();
-    if (!m_core.get_blockchain_storage().get_assets(req.offset, req.count, res.assets))
+    if (!req.count || (req.after_asset_id && req.offset))
+    {
+      res.status = API_RETURN_CODE_BAD_ARG;
+      return true;
+    }
+
+    const crypto::public_key* after_asset_id = req.after_asset_id ? &*req.after_asset_id : nullptr;
+    if (!m_core.get_blockchain_storage().get_assets(req.offset, req.count, res.assets, after_asset_id))
     {
       res.status = API_RETURN_CODE_NOT_FOUND;
       return true;

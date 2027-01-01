@@ -521,6 +521,8 @@ namespace plain_wallet
     GET_INSTANCE_PTR(inst_ptr);
     epee::json_rpc::response<std::list<view::open_wallet_response>, epee::json_rpc::dummy_error> ok_response = AUTO_VAL_INIT(ok_response);
     inst_ptr->gwm.get_opened_wallets(ok_response.result);
+    for (auto& wallet : ok_response.result)
+      wallet.pass_base64 = epee::string_encoding::base64_encode(wallet.pass);
     return epee::serialization::store_t_to_json(ok_response);
   }
 
@@ -644,7 +646,16 @@ namespace plain_wallet
         res = epee::serialization::store_t_to_json(ar);
       }else
       {
-        res = open(owr.path, owr.pass);
+        if (!tools::apply_base64_password(owr.pass_base64, owr.pass))
+        {
+          view::api_response ar = AUTO_VAL_INIT(ar);
+          ar.error_code = "Wrong parameter";
+          res = epee::serialization::store_t_to_json(ar);
+        }
+        else
+        {
+          res = open(owr.path, owr.pass);
+        }
       }
     }
     else if (method_name == "restore")
@@ -658,7 +669,17 @@ namespace plain_wallet
       }
       else
       {
-        res = restore(rwr.seed_phrase, rwr.path, rwr.pass, rwr.seed_pass);
+        if (!tools::apply_base64_password(rwr.pass_base64, rwr.pass) ||
+            !tools::apply_base64_seed_password(rwr.seed_pass_base64, rwr.seed_pass))
+        {
+          view::api_response ar = AUTO_VAL_INIT(ar);
+          ar.error_code = "Wrong parameter";
+          res = epee::serialization::store_t_to_json(ar);
+        }
+        else
+        {
+          res = restore(rwr.seed_phrase, rwr.path, rwr.pass, rwr.seed_pass);
+        }
       }
     }
     else if (method_name == "get_seed_phrase_info")
@@ -672,9 +693,18 @@ namespace plain_wallet
       }
       else
       {
-        view::api_response_t<view::seed_phrase_info> rsp = AUTO_VAL_INIT(rsp);
-        rsp.error_code = tools::get_seed_phrase_info(sip.seed_phrase, sip.seed_password, rsp.response_data);
-        res = epee::serialization::store_t_to_json(rsp);
+        if (!tools::apply_base64_seed_password(sip.seed_password_base64, sip.seed_password))
+        {
+          view::api_response ar = AUTO_VAL_INIT(ar);
+          ar.error_code = "Wrong parameter";
+          res = epee::serialization::store_t_to_json(ar);
+        }
+        else
+        {
+          view::api_response_t<view::seed_phrase_info> rsp = AUTO_VAL_INIT(rsp);
+          rsp.error_code = tools::get_seed_phrase_info(sip.seed_phrase, sip.seed_password, rsp.response_data);
+          res = epee::serialization::store_t_to_json(rsp);
+        }
       }
     }    
     else if (method_name == "invoke")

@@ -84,6 +84,51 @@ struct simple_check_count
   }
 };
 
+struct check_start_key_enumeration
+{
+  typedef tools::db::cached_key_value_accessor<std::string, std::string, true, true> accessor_type;
+
+  static bool run_test(accessor_type& acc)
+  {
+    acc.begin_transaction();
+    acc.set("asset-01", "first");
+    acc.set("asset-02", "second");
+    acc.set("asset-03", "third");
+    acc.set("asset-04", "fourth");
+    acc.commit_transaction();
+
+    std::vector<std::string> keys;
+    std::string start_key = "asset-02";
+    acc.enumerate_items([&](uint64_t, const std::string& key, const std::string&)
+    {
+      keys.push_back(key);
+      return true;
+    }, &start_key);
+    CHECK_AND_ASSERT_MES(keys.size() == 3 && keys[0] == "asset-02" && keys[1] == "asset-03" && keys[2] == "asset-04", false, "inclusive start-key enumeration failed");
+
+    keys.clear();
+    start_key = "asset-025";
+    acc.enumerate_items([&](uint64_t, const std::string& key, const std::string&)
+    {
+      keys.push_back(key);
+      return true;
+    }, &start_key);
+    CHECK_AND_ASSERT_MES(keys.size() == 2 && keys[0] == "asset-03" && keys[1] == "asset-04", false, "lower-bound start-key enumeration failed");
+
+    keys.clear();
+    start_key = "asset-99";
+    acc.enumerate_items([&](uint64_t, const std::string& key, const std::string&)
+    {
+      keys.push_back(key);
+      return true;
+    }, &start_key);
+    CHECK_AND_ASSERT_MES(keys.empty(), false, "start key after the final entry should enumerate no items");
+
+    LOG_PRINT_GREEN("Test successful", LOG_LEVEL_0);
+    return true;
+  }
+};
+
 struct check_array_container
 {
   typedef tools::db::array_accessor<std::string, true> accessor_type;
@@ -419,6 +464,9 @@ int main(int argc, char* argv[])
     return 0;
 
   if (!prepare_db_and_run_test<simple_check_count>())
+    return 0;
+
+  if (!prepare_db_and_run_test<check_start_key_enumeration>())
     return 0;
 
   if (!prepare_db_and_run_test<check_array_container>())

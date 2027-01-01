@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include <optional>
+
 // #include <stdint.h>
 // #include <QObject>
 // #ifndef Q_MOC_RUN
@@ -242,10 +244,12 @@ public:
   {
     uint64_t wallet_id;
     std::string seed_password;
+    std::optional<std::string> seed_password_base64 = std::nullopt;
 
     BEGIN_KV_SERIALIZE_MAP()
       KV_SERIALIZE(wallet_id)
       KV_SERIALIZE(seed_password)
+      KV_SERIALIZE(seed_password_base64)
     END_KV_SERIALIZE_MAP()
   };
 
@@ -384,9 +388,11 @@ public:
     std::string path;
     uint64_t txs_to_return;
     bool exclude_mining_txs;
+    std::optional<std::string> pass_base64 = std::nullopt;
 
     BEGIN_KV_SERIALIZE_MAP()
       KV_SERIALIZE(pass)
+      KV_SERIALIZE(pass_base64)
       KV_SERIALIZE(path)
       KV_SERIALIZE(txs_to_return)
       KV_SERIALIZE(exclude_mining_txs)
@@ -423,10 +429,12 @@ public:
   {
     uint64_t wallet_id = 0;
     std::string pass;
+    std::optional<std::string> pass_base64 = std::nullopt;
 
     BEGIN_KV_SERIALIZE_MAP()
       KV_SERIALIZE(wallet_id)
       KV_SERIALIZE(pass)
+      KV_SERIALIZE(pass_base64)
     END_KV_SERIALIZE_MAP()
   };
 
@@ -437,11 +445,15 @@ public:
     std::string seed_pass;
     std::string path;
     std::string seed_phrase;
+    std::optional<std::string> pass_base64 = std::nullopt;
+    std::optional<std::string> seed_pass_base64 = std::nullopt;
 
     BEGIN_KV_SERIALIZE_MAP()
       KV_SERIALIZE(pass)
+      KV_SERIALIZE(pass_base64)
       KV_SERIALIZE(path)
       KV_SERIALIZE(seed_pass)
+      KV_SERIALIZE(seed_pass_base64)
       KV_SERIALIZE(seed_phrase)
     END_KV_SERIALIZE_MAP()
   };
@@ -457,6 +469,7 @@ public:
     uint64_t wallet_file_size;
     std::string name;
     std::string pass;
+    std::optional<std::string> pass_base64 = std::nullopt;
 
     BEGIN_KV_SERIALIZE_MAP()
       KV_SERIALIZE(wallet_id)
@@ -468,6 +481,7 @@ public:
       KV_SERIALIZE(wallet_file_size)
       KV_SERIALIZE(name)
       KV_SERIALIZE(pass)
+      KV_SERIALIZE(pass_base64)
     END_KV_SERIALIZE_MAP()
   };
 
