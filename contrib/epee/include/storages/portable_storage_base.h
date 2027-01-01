@@ -32,6 +32,7 @@
 #include <boost/any.hpp>
 #include <string>
 #include <list>
+#include <forward_list>
 
 #define PORTABLE_STORAGE_SIGNATUREA 0x01011101
 #define PORTABLE_STORAGE_SIGNATUREB 0x01020101 // bender's nightmare 
@@ -164,6 +165,8 @@ namespace epee
     {
       std::map<std::string, std::string>   m_descriptions;
       std::map<std::string, storage_entry> m_entries;
+      // JSON null and [] have no storage_entry. Keep their names for fields that distinguish them from omission.
+      std::forward_list<std::string> m_skipped_json_fields;
     };
 
     //handle-like aliases

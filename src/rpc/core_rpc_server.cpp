@@ -1200,7 +1200,7 @@ namespace currency
   bool core_rpc_server::on_get_assets_list(const COMMAND_RPC_GET_ASSETS_LIST::request& req, COMMAND_RPC_GET_ASSETS_LIST::response& res, connection_context& cntx)
   {
     CHECK_CORE_READY();
-    if (!req.count || (req.after_asset_id && req.offset))
+    if (!req.count || req.count > COMMAND_RPC_GET_ASSETS_LIST::max_count || (req.after_asset_id && req.offset))
     {
       res.status = API_RETURN_CODE_BAD_ARG;
       return true;

@@ -157,6 +157,8 @@ namespace currency
   {
     DOC_COMMAND("Return list of assets registered in Pdc blockchain");
 
+    static constexpr uint64_t max_count = 1000;
+
     struct request
     {
       uint64_t offset = 0;

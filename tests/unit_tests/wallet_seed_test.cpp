@@ -49,6 +49,45 @@ TEST(wallet_seed, base64_password_request_field_deserializes)
   EXPECT_EQ(std::string(1, '\0'), password);
 }
 
+TEST(wallet_seed, legacy_gui_password_json_still_loads)
+{
+  view::open_wallet_request open = AUTO_VAL_INIT(open);
+  ASSERT_TRUE(epee::serialization::load_t_from_json(
+    open,
+    R"({"pass":"secret","path":"wallet","txs_to_return":0,"exclude_mining_txs":false})"));
+  EXPECT_EQ("secret", open.pass);
+  EXPECT_FALSE(open.pass_base64.has_value());
+
+  view::restore_wallet_request restore = AUTO_VAL_INIT(restore);
+  ASSERT_TRUE(epee::serialization::load_t_from_json(
+    restore,
+    R"({"pass":"secret","seed_pass":"seed","path":"wallet","seed_phrase":"phrase"})"));
+  EXPECT_EQ("secret", restore.pass);
+  EXPECT_EQ("seed", restore.seed_pass);
+  EXPECT_FALSE(restore.pass_base64.has_value());
+  EXPECT_FALSE(restore.seed_pass_base64.has_value());
+
+  view::password_data master = AUTO_VAL_INIT(master);
+  ASSERT_TRUE(epee::serialization::load_t_from_json(master, R"({"pass":"app-pass"})"));
+  EXPECT_EQ("app-pass", master.pass);
+}
+
+TEST(wallet_seed, password_json_null_or_empty_array_is_rejected)
+{
+  view::open_wallet_request open = AUTO_VAL_INIT(open);
+  EXPECT_FALSE(epee::serialization::load_t_from_json(
+    open,
+    R"({"pass":"secret","pass_base64":null,"path":"wallet","txs_to_return":0,"exclude_mining_txs":false})"));
+  EXPECT_FALSE(epee::serialization::load_t_from_json(
+    open,
+    R"({"pass":"secret","pass_base64":[],"path":"wallet","txs_to_return":0,"exclude_mining_txs":false})"));
+
+  view::request_get_smart_wallet_info seed = AUTO_VAL_INIT(seed);
+  EXPECT_FALSE(epee::serialization::load_t_from_json(
+    seed,
+    R"({"wallet_id":7,"seed_password":"old","seed_password_base64":null})"));
+}
+
 TEST(wallet_seed, binary2text_empty_and_zero_word)
 {
   EXPECT_EQ("", tools::mnemonic_encoding::binary2text({}));
