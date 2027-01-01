@@ -27,6 +27,7 @@ if(POLICY CMP0144)
 endif()
 if(POLICY CMP0167)
   cmake_policy(SET CMP0167 NEW)
+  set(CMAKE_POLICY_DEFAULT_CMP0167 NEW)
 endif()
 
 
