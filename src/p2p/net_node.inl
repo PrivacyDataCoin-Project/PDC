@@ -1322,7 +1322,25 @@ namespace nodetool
     return true;
   }
   //-----------------------------------------------------------------------------------
-  template<class t_payload_net_handler> template<class t_callback>
+template<class t_payload_net_handler>
+misc_utils::auto_scope_leave_caller node_server<t_payload_net_handler>::try_reserve_back_ping(uint32_t ip)
+{
+  CRITICAL_REGION_LOCAL(this->m_pending_back_pings_lock);
+  if (this->m_pending_back_ping_ips.size() >= P2P_MAX_PENDING_BACK_PINGS || this->m_pending_back_ping_ips.count(ip))
+    return {};
+
+  auto reservation = misc_utils::create_scope_leave_handler([this, ip]()
+  {
+    CRITICAL_REGION_LOCAL(this->m_pending_back_pings_lock);
+    this->m_pending_back_ping_ips.erase(ip);
+  });
+  this->m_pending_back_ping_ips.insert(ip);
+  return reservation;
+}
+//-----------------------------------------------------------------------------------
+
+template<class t_payload_net_handler>
+template<class t_callback>
   bool node_server<t_payload_net_handler>::try_ping(basic_node_data& node_data, p2p_connection_context& context, const t_callback& cb)
   {
     if(!node_data.my_port)
@@ -1331,7 +1349,15 @@ namespace nodetool
     uint32_t actual_ip =  context.m_remote_ip;
     if(!m_peerlist.is_ip_allowed(actual_ip))
       return false;
-    std::string ip = string_tools::get_ip_string_from_int32(actual_ip);
+
+  auto reservation = try_reserve_back_ping(actual_ip);
+  if (!reservation)
+  {
+    LOG_PRINT_CC_L2(context, "back ping slot exhausted for " << string_tools::get_ip_string_from_int32(actual_ip));
+    return false;
+  }
+
+  std::string ip = string_tools::get_ip_string_from_int32(actual_ip);
     std::string port = string_tools::num_to_string_fast(node_data.my_port);
     peerid_type pr = node_data.peer_id;
     bool r = m_net_server.connect_async(ip, port, m_config.m_net_config.ping_connection_timeout, [cb, /*context,*/ ip, port, pr, this](
@@ -1347,6 +1373,9 @@ namespace nodetool
       COMMAND_PING::response rsp;
       //vc2010 workaround
       /*std::string ip_ = ip;
+    return false;
+  }
+
       std::string port_=port;
       peerid_type pr_ = pr;
       auto cb_ = cb;*/

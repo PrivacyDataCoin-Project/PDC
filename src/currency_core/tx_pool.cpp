@@ -13,6 +13,7 @@
 #include "tx_pool.h"
 #include "currency_boost_serialization.h"
 #include "currency_core/currency_config.h"
+#include "currency_core/currency_format_utils.h"
 #include "blockchain_storage.h"
 #include "common/boost_serialization_helper.h"
 #include "common/int-util.h"
@@ -250,6 +251,17 @@ namespace currency
           return m_blockchain.validate_asset_operation(avc, m_blockchain.get_current_blockchain_size());
         }, true);
       CHECK_AND_ASSERT_MES_CUSTOM(r, false, { tvc.m_verification_failed = true; }, "post-HF4 tx: asset operation is invalid");
+
+      // Zano 2.2.3.613: reject pool tx without valid surjection proof and range proofs.
+      // Blocks verify these at acceptance; the pool must reject invalid txs at admission so they never enter
+      // the mempool and are never relayed to peers.
+      r = verify_asset_surjection_proof(tx, id);
+      CHECK_AND_ASSERT_MES_CUSTOM(r, false, { tvc.m_verification_failed = true; }, "post-HF4 tx: asset surjection proof is invalid");
+
+      std::vector<zc_outs_range_proofs_with_commitments> range_proofs_agregated;
+      r = m_blockchain.collect_rangeproofs_data_from_tx(tx, id, range_proofs_agregated) &&
+          verify_multiple_zc_outs_range_proofs(range_proofs_agregated);
+      CHECK_AND_ASSERT_MES_CUSTOM(r, false, { tvc.m_verification_failed = true; }, "post-HF4 tx: range proofs are invalid");
     }
 
     do_insert_transaction(tx, id, blob_size, kept_by_block, tx_fee, ch_inp_res ? max_used_block_id : null_hash, ch_inp_res ? max_used_block_height : 0);

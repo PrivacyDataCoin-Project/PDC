@@ -20,6 +20,7 @@ using namespace epee;
 #include "currency_core/currency_config.h"
 #include "miner.h"
 #include "crypto/crypto.h"
+#include "crypto/eth_signature.h"
 #include "crypto/hash.h"
 #include "common/int-util.h"
 #include "common/base58.h"
@@ -1195,6 +1196,21 @@ namespace currency
   bool validate_ado_initial(const asset_descriptor_base& new_ado)
   {
     if (new_ado.current_supply > new_ado.total_max_supply) return false;
+
+    // Zano 2.2.3.613: reject zero/invalid public keys for asset owners
+    if (new_ado.owner_eth_pub_key.has_value())
+    {
+      if (!crypto::is_eth_pub_key_valid_nonzero(new_ado.owner_eth_pub_key.value()))
+        return false;
+      if (new_ado.owner != currency::null_pkey)
+        return false;
+    }
+    else
+    {
+      if (new_ado.owner == currency::null_pkey)
+        return false;
+    }
+
     return true;
   }
   //---------------------------------------------------------------

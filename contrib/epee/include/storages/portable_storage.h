@@ -88,6 +88,7 @@ namespace epee
       //-------------------------------------------------------------------------------
       bool		store_to_binary(binarybuffer& target);
       bool		load_from_binary(const binarybuffer& target);
+      bool		load_from_binary(const binarybuffer& target, const serialization::portable_storage_limits& limits);
       template<class trace_policy>
       bool		  dump_as_xml(std::string& targetObj, const std::string& root_name = "");
       bool		  dump_as_json(std::string& targetObj, size_t indent = 0/*, end_of_line_t eol = eol_crlf*/);
@@ -198,7 +199,37 @@ namespace epee
         return false;
       }
       TRY_ENTRY();
-      throwable_buffer_reader buf_reader(source.data()+sizeof(storage_block_header), source.size()-sizeof(storage_block_header));
+      throwable_buffer_reader buf_reader(source.data()+sizeof(storage_block_header), source.size()-sizeof(storage_block_header), gdefault_portable_storage_limits);
+      buf_reader.read(m_root);
+      return true;//TODO:
+      CATCH_ENTRY("portable_storage_base<t_section>::load_from_binary", false);
+    }
+    //---------------------------------------------------------------------------------------------------------------
+    template<typename t_section>
+    bool portable_storage_base<t_section>::load_from_binary(const binarybuffer& source, const serialization::portable_storage_limits& limits)
+    {
+      m_root.m_entries.clear();
+      m_root.m_skipped_json_fields.clear();
+      if(source.size() < sizeof(storage_block_header))
+      {
+        LOG_ERROR("portable_storage: wrong binary format, packet size = " << source.size() << " less than expected sizeof(storage_block_header)=" << sizeof(storage_block_header));
+        return false;
+      }
+      storage_block_header* pbuff = (storage_block_header*)source.data();
+      if(pbuff->m_signature_a != PORTABLE_STORAGE_SIGNATUREA || 
+        pbuff->m_signature_b != PORTABLE_STORAGE_SIGNATUREB 
+        )
+      {
+        LOG_PRINT_RED_L0("portable_storage: wrong binary format - signature missmatch");
+        return false;
+      }
+      if(pbuff->m_ver != PORTABLE_STORAGE_FORMAT_VER)
+      {
+        LOG_ERROR("portable_storage: wrong binary format - unknown format ver = " << pbuff->m_ver);
+        return false;
+      }
+      TRY_ENTRY();
+      throwable_buffer_reader buf_reader(source.data()+sizeof(storage_block_header), source.size()-sizeof(storage_block_header), limits);
       buf_reader.read(m_root);
       return true;//TODO:
       CATCH_ENTRY("portable_storage_base<t_section>::load_from_binary", false);

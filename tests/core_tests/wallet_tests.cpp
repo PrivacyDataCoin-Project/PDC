@@ -3868,7 +3868,7 @@ bool block_template_blacklist_test::c1(currency::core& c, size_t ev_index, const
 
   txs.resize(1);
   currency::transaction broken_tx;
-  uint64_t blob_size = 0;
+  size_t blob_size = 0;
   uint64_t fee = 0;
   r = c.get_tx_pool().take_tx(currency::get_transaction_hash(*txs.begin()), broken_tx, blob_size, fee);
   CHECK_AND_ASSERT_MES(r, false, "failed to take from pool");

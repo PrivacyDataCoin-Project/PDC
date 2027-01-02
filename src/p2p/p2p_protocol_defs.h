@@ -10,6 +10,8 @@
 #include "serialization/keyvalue_serialization.h"
 #include "misc_language.h"
 #include "currency_core/currency_config.h"
+#include "storages/portable_storage_from_bin.h"
+#include "net/levin_base.h"
 #include "crypto/crypto.h"
 
 namespace nodetool
@@ -77,6 +79,7 @@ namespace nodetool
   struct network_config
   {
     BEGIN_KV_SERIALIZE_MAP()
+      static constexpr epee::serialization::portable_storage_limits local_portable_storage_limits {10000,10000,10000, LEVIN_DEFAULT_MAX_PACKET_SIZE};
       KV_SERIALIZE(connections_count)
       KV_SERIALIZE(handshake_interval)
       KV_SERIALIZE(packet_max_size)
@@ -100,6 +103,7 @@ namespace nodetool
     peerid_type peer_id;
 
     BEGIN_KV_SERIALIZE_MAP()
+      static constexpr epee::serialization::portable_storage_limits local_portable_storage_limits {10000,10000,10000, LEVIN_DEFAULT_MAX_PACKET_SIZE};
       KV_SERIALIZE_VAL_POD_AS_BLOB(network_id)
       KV_SERIALIZE(peer_id)
       KV_SERIALIZE(local_time)
@@ -127,6 +131,7 @@ namespace nodetool
     uint8_t  alert_mode;
 
     BEGIN_KV_SERIALIZE_MAP()
+      static constexpr epee::serialization::portable_storage_limits local_portable_storage_limits {10000,10000,10000, LEVIN_DEFAULT_MAX_PACKET_SIZE};
       KV_SERIALIZE_N(if_build_less_then, "build")
       KV_SERIALIZE_N(alert_mode, "mode")
     END_KV_SERIALIZE_MAP()    
@@ -144,6 +149,7 @@ namespace nodetool
     std::list<alert_condition> conditions;
 
     BEGIN_KV_SERIALIZE_MAP()
+      static constexpr epee::serialization::portable_storage_limits local_portable_storage_limits {10000,10000,10000, LEVIN_DEFAULT_MAX_PACKET_SIZE};
       KV_SERIALIZE_N(timestamp, "ts")
       KV_SERIALIZE_N(ver_major, "maj")
       KV_SERIALIZE_N(ver_minor, "min")
@@ -159,6 +165,7 @@ namespace nodetool
     crypto::signature sign;
 
     BEGIN_KV_SERIALIZE_MAP()
+      static constexpr epee::serialization::portable_storage_limits local_portable_storage_limits {10000,10000,10000, LEVIN_DEFAULT_MAX_PACKET_SIZE};
       KV_SERIALIZE(maintainers_info_buff)
       KV_SERIALIZE_VAL_POD_AS_BLOB(sign)
     END_KV_SERIALIZE_MAP()
@@ -173,6 +180,7 @@ namespace nodetool
     uint8_t  mode;
 
     BEGIN_KV_SERIALIZE_MAP()
+      static constexpr epee::serialization::portable_storage_limits local_portable_storage_limits {10000,10000,10000, LEVIN_DEFAULT_MAX_PACKET_SIZE};
       KV_SERIALIZE(ver_major)
       KV_SERIALIZE(ver_minor)
       KV_SERIALIZE(ver_revision)
@@ -195,6 +203,7 @@ namespace nodetool
       t_playload_type payload_data;
       maintainers_entry maintrs_entry;
 
+      inline static constexpr epee::serialization::portable_storage_limits local_portable_storage_limits {32,8,8, 1779};
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE(node_data)
         KV_SERIALIZE(payload_data)
@@ -209,6 +218,7 @@ namespace nodetool
       std::list<peerlist_entry> local_peerlist;
       maintainers_entry maintrs_entry;
 
+      inline static constexpr epee::serialization::portable_storage_limits local_portable_storage_limits {32,8,8, 19977};
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE(node_data)
         KV_SERIALIZE(payload_data)
@@ -232,6 +242,7 @@ namespace nodetool
       t_playload_type payload_data;
       maintainers_entry maintrs_entry;
 
+      inline static constexpr epee::serialization::portable_storage_limits local_portable_storage_limits {32,8,8, 1506};
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE(payload_data)
         KV_SERIALIZE(maintrs_entry)
@@ -245,6 +256,7 @@ namespace nodetool
       std::list<peerlist_entry> local_peerlist; 
       maintainers_entry maintrs_entry;
 
+      inline static constexpr epee::serialization::portable_storage_limits local_portable_storage_limits {32,8,8, 19764};
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE(local_time)
         KV_SERIALIZE(payload_data)
@@ -274,6 +286,7 @@ namespace nodetool
       /*actually we don't need to send any real data*/
 
       BEGIN_KV_SERIALIZE_MAP()
+      static constexpr epee::serialization::portable_storage_limits local_portable_storage_limits {10000,10000,10000, LEVIN_DEFAULT_MAX_PACKET_SIZE};
       END_KV_SERIALIZE_MAP()
     };
 
@@ -283,6 +296,7 @@ namespace nodetool
       peerid_type peer_id;
 
       BEGIN_KV_SERIALIZE_MAP()
+      static constexpr epee::serialization::portable_storage_limits local_portable_storage_limits {10000,10000,10000, LEVIN_DEFAULT_MAX_PACKET_SIZE};
         KV_SERIALIZE(status)
         KV_SERIALIZE(peer_id)
       END_KV_SERIALIZE_MAP()    
@@ -301,6 +315,7 @@ namespace nodetool
     crypto::signature sign;
 
     BEGIN_KV_SERIALIZE_MAP()
+      static constexpr epee::serialization::portable_storage_limits local_portable_storage_limits {10000,10000,10000, LEVIN_DEFAULT_MAX_PACKET_SIZE};
       KV_SERIALIZE(peer_id)
       KV_SERIALIZE(time)        
       KV_SERIALIZE_VAL_POD_AS_BLOB(sign)  
@@ -318,6 +333,7 @@ namespace nodetool
       typename payload_stat_info::params pr;
       proof_of_trust tr;
       BEGIN_KV_SERIALIZE_MAP()
+      static constexpr epee::serialization::portable_storage_limits local_portable_storage_limits {10000,10000,10000, LEVIN_DEFAULT_MAX_PACKET_SIZE};
         KV_SERIALIZE(pr)
         KV_SERIALIZE(tr)
       END_KV_SERIALIZE_MAP()    
@@ -332,6 +348,7 @@ namespace nodetool
       payload_stat_info payload_info;
 
       BEGIN_KV_SERIALIZE_MAP()
+      static constexpr epee::serialization::portable_storage_limits local_portable_storage_limits {10000,10000,10000, LEVIN_DEFAULT_MAX_PACKET_SIZE};
         KV_SERIALIZE(version)
         KV_SERIALIZE(connections_count)
         KV_SERIALIZE(incoming_connections_count)
@@ -353,6 +370,7 @@ namespace nodetool
     {
       proof_of_trust tr;
       BEGIN_KV_SERIALIZE_MAP()
+      static constexpr epee::serialization::portable_storage_limits local_portable_storage_limits {10000,10000,10000, LEVIN_DEFAULT_MAX_PACKET_SIZE};
         KV_SERIALIZE(tr)
       END_KV_SERIALIZE_MAP()    
     };
@@ -366,6 +384,7 @@ namespace nodetool
       uint64_t    local_time;
       uint64_t    up_time;
       BEGIN_KV_SERIALIZE_MAP()
+      static constexpr epee::serialization::portable_storage_limits local_portable_storage_limits {10000,10000,10000, LEVIN_DEFAULT_MAX_PACKET_SIZE};
         KV_SERIALIZE_CONTAINER_POD_AS_BLOB(local_peerlist_white)
         KV_SERIALIZE_CONTAINER_POD_AS_BLOB(local_peerlist_gray)
         KV_SERIALIZE_CONTAINER_POD_AS_BLOB(connections_list)
@@ -386,6 +405,7 @@ namespace nodetool
     struct request
     {
       BEGIN_KV_SERIALIZE_MAP()
+      static constexpr epee::serialization::portable_storage_limits local_portable_storage_limits {10000,10000,10000, LEVIN_DEFAULT_MAX_PACKET_SIZE};
       END_KV_SERIALIZE_MAP()    
     };
 
@@ -394,6 +414,7 @@ namespace nodetool
       peerid_type my_id;
 
       BEGIN_KV_SERIALIZE_MAP()
+      static constexpr epee::serialization::portable_storage_limits local_portable_storage_limits {10000,10000,10000, LEVIN_DEFAULT_MAX_PACKET_SIZE};
         KV_SERIALIZE(my_id)
       END_KV_SERIALIZE_MAP()    
     };
@@ -413,6 +434,7 @@ namespace nodetool
       uint64_t        log_chunk_size;
 
       BEGIN_KV_SERIALIZE_MAP()
+      static constexpr epee::serialization::portable_storage_limits local_portable_storage_limits {10000,10000,10000, LEVIN_DEFAULT_MAX_PACKET_SIZE};
         KV_SERIALIZE(tr)
         KV_SERIALIZE(log_chunk_offset)
         KV_SERIALIZE(log_chunk_size)
@@ -427,6 +449,7 @@ namespace nodetool
       std::string log_chunk;
 
       BEGIN_KV_SERIALIZE_MAP()
+      static constexpr epee::serialization::portable_storage_limits local_portable_storage_limits {10000,10000,10000, LEVIN_DEFAULT_MAX_PACKET_SIZE};
         KV_SERIALIZE(current_log_level)
         KV_SERIALIZE(current_log_size)
         KV_SERIALIZE(error)
@@ -448,6 +471,7 @@ namespace nodetool
       int64_t         new_log_level;
 
       BEGIN_KV_SERIALIZE_MAP()
+      static constexpr epee::serialization::portable_storage_limits local_portable_storage_limits {10000,10000,10000, LEVIN_DEFAULT_MAX_PACKET_SIZE};
         KV_SERIALIZE(tr)
         KV_SERIALIZE(new_log_level)
       END_KV_SERIALIZE_MAP()
@@ -459,6 +483,7 @@ namespace nodetool
       int64_t     current_log_level;
 
       BEGIN_KV_SERIALIZE_MAP()
+      static constexpr epee::serialization::portable_storage_limits local_portable_storage_limits {10000,10000,10000, LEVIN_DEFAULT_MAX_PACKET_SIZE};
         KV_SERIALIZE(old_log_level)
         KV_SERIALIZE(current_log_level)
       END_KV_SERIALIZE_MAP()

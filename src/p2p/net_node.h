@@ -205,9 +205,12 @@ namespace nodetool
     bool is_peer_used(const peerlist_entry& peer);
     bool is_addr_connected(const net_address& peer);
     bool is_ip_connected(uint32_t ip);
-    bool is_addr_failed_within(const net_address& addr, time_t seconds);  
+    bool is_addr_failed_within(const net_address& addr, time_t seconds);
     template<class t_callback>
     bool try_ping(basic_node_data& node_data, p2p_connection_context& context, const t_callback& cb);
+
+    // Zano 2.2.3.613: back ping reservation to limit concurrent back-pings
+    misc_utils::auto_scope_leave_caller try_reserve_back_ping(uint32_t ip);
     bool make_expected_connections_count(bool white_list, size_t expected_connections);
     void cache_connect_fail_info(const net_address& addr);
     bool is_addr_recently_failed(const net_address& addr);
@@ -281,6 +284,9 @@ namespace nodetool
     std::vector<net_address> m_seed_nodes;
     std::list<nodetool::peerlist_entry> m_command_line_peers;
     int64_t m_peer_livetime;
+    // back ping reservation (Zano 2.2.3.613): limit concurrent back-pings to avoid connection slot exhaustion
+    critical_section m_pending_back_pings_lock;
+    std::set<uint32_t> m_pending_back_ping_ips;
     //keep connections to initiate some interactions
     net_server m_net_server;
 
