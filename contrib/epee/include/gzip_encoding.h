@@ -271,6 +271,8 @@ namespace net_utils
     gzip_decoder_lambda() : content_encoding_gzip(this, true, Z_BEST_COMPRESSION)
     {}
     
+    using content_encoding_gzip::update_in;
+
     template<class callback_t>
     bool update_in(std::string& piece_of_transfer, callback_t cb)
     {

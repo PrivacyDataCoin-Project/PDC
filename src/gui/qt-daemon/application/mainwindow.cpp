@@ -20,6 +20,7 @@
 #include "currency_core/basic_kv_structs.h"
 #include "currency_core/currency_config.h"
 #include "profile_tools.h"
+#include "wallet/wallet_helpers.h"
 
 #define PREPARE_ARG_FROM_JSON(arg_type, var_name)   \
   arg_type var_name = AUTO_VAL_INIT(var_name); \
@@ -31,12 +32,27 @@ if (!epee::serialization::load_t_from_json(var_name, param.toStdString())) \
   return MAKE_RESPONSE(default_ar); \
 }
 
+#define PREPARE_SENSITIVE_ARG_FROM_JSON(arg_type, var_name)   \
+  arg_type var_name = AUTO_VAL_INIT(var_name); \
+  view::api_response default_ar = AUTO_VAL_INIT(default_ar); \
+if (!epee::serialization::load_t_from_json(var_name, param.toStdString())) \
+{ \
+  default_ar.error_code = API_RETURN_CODE_BAD_ARG; \
+  return make_response_sensitive(default_ar); \
+}
+
 template<typename T>
 QString make_response(const T& r)
 {
   std::string str = epee::serialization::store_t_to_json(r);
   LOG_PRINT_BLUE("[RESPONSE]: " << str, LOG_LEVEL_3);
   return str.c_str();
+}
+
+template<typename T>
+QString make_response_sensitive(const T& r)
+{
+  return epee::serialization::store_t_to_json(r).c_str();
 }
 
 template<typename T>
@@ -2163,15 +2179,20 @@ QString MainWindow::generate_wallet(const QString& param)
   TRY_ENTRY();
   LOG_API_TIMING();
   //return que_call2<view::open_wallet_request>("generate_wallet", param, [this](const view::open_wallet_request& owd, view::api_response& ar){
-  PREPARE_ARG_FROM_JSON(view::open_wallet_request, owd);
+  PREPARE_SENSITIVE_ARG_FROM_JSON(view::open_wallet_request, owd);
+  if (!tools::apply_base64_password(owd.pass_base64, owd.pass))
+  {
+    default_ar.error_code = API_RETURN_CODE_BAD_ARG;
+    return make_response_sensitive(default_ar);
+  }
   PREPARE_RESPONSE(view::open_wallet_response, ar);
   if (!m_allow_weak_password && !currency::validate_password(owd.pass, WALLET_PASSWORD_MIN_LENGTH, WALLET_PASSWORD_MAX_LENGTH))
   {
     ar.error_code = API_RETURN_CODE_BAD_ARG_INVALID_PASSWORD;
-    return MAKE_RESPONSE(ar);
+    return make_response_sensitive(ar);
   }
   ar.error_code = m_backend.generate_wallet(epee::string_encoding::utf8_to_wstring(owd.path), owd.pass, ar.response_data);
-  return MAKE_RESPONSE(ar);
+  return make_response_sensitive(ar);
   CATCH_ENTRY_FAIL_API_RESPONCE();
 }
 
@@ -2181,15 +2202,21 @@ QString MainWindow::restore_wallet(const QString& param)
   TRY_ENTRY();
   LOG_API_TIMING();
   //return que_call2<view::restore_wallet_request>("restore_wallet", param, [this](const view::restore_wallet_request& owd, view::api_response& ar){
-  PREPARE_ARG_FROM_JSON(view::restore_wallet_request, owd);
+  PREPARE_SENSITIVE_ARG_FROM_JSON(view::restore_wallet_request, owd);
+  if (!tools::apply_base64_password(owd.pass_base64, owd.pass) ||
+      !tools::apply_base64_seed_password(owd.seed_pass_base64, owd.seed_pass))
+  {
+    default_ar.error_code = API_RETURN_CODE_BAD_ARG;
+    return make_response_sensitive(default_ar);
+  }
   PREPARE_RESPONSE(view::open_wallet_response, ar);
   if (!m_allow_weak_password && !currency::validate_password(owd.pass, WALLET_PASSWORD_MIN_LENGTH, WALLET_PASSWORD_MAX_LENGTH))
   {
     ar.error_code = API_RETURN_CODE_BAD_ARG_INVALID_PASSWORD;
-    return MAKE_RESPONSE(ar);
+    return make_response_sensitive(ar);
   }
   ar.error_code = m_backend.restore_wallet(epee::string_encoding::utf8_to_wstring(owd.path), owd.pass, owd.seed_phrase, owd.seed_pass, ar.response_data);
-  return MAKE_RESPONSE(ar);
+  return make_response_sensitive(ar);
   CATCH_ENTRY_FAIL_API_RESPONCE();
 }
 QString MainWindow::use_whitelisting(const QString& param)
@@ -2209,10 +2236,15 @@ QString MainWindow::open_wallet(const QString& param)
   LOG_API_TIMING();
 
   //return que_call2<view::open_wallet_request>("open_wallet", param, [this](const view::open_wallet_request& owd, view::api_response& ar){
-  PREPARE_ARG_FROM_JSON(view::open_wallet_request, owd);
+  PREPARE_SENSITIVE_ARG_FROM_JSON(view::open_wallet_request, owd);
+  if (!tools::apply_base64_password(owd.pass_base64, owd.pass))
+  {
+    default_ar.error_code = API_RETURN_CODE_BAD_ARG;
+    return make_response_sensitive(default_ar);
+  }
   PREPARE_RESPONSE(view::open_wallet_response, ar);
   ar.error_code = m_backend.open_wallet(epee::string_encoding::utf8_to_wstring(owd.path), owd.pass, owd.txs_to_return, ar.response_data, owd.exclude_mining_txs);
-  return MAKE_RESPONSE(ar);
+  return make_response_sensitive(ar);
   CATCH_ENTRY_FAIL_API_RESPONCE();
 }
 QString MainWindow::get_my_offers(const QString& param)
@@ -2400,10 +2432,15 @@ QString MainWindow::get_smart_wallet_info(const QString& param)
 {
   TRY_ENTRY();
   LOG_API_TIMING();
-  PREPARE_ARG_FROM_JSON(view::request_get_smart_wallet_info, wo);
+  PREPARE_SENSITIVE_ARG_FROM_JSON(view::request_get_smart_wallet_info, wo);
+  if (!tools::apply_base64_seed_password(wo.seed_password_base64, wo.seed_password))
+  {
+    default_ar.error_code = API_RETURN_CODE_BAD_ARG;
+    return make_response_sensitive(default_ar);
+  }
   PREPARE_RESPONSE(view::get_restore_info_response, ar);
   ar.error_code = m_backend.get_wallet_restore_info(wo.wallet_id, ar.response_data.seed_phrase, wo.seed_password);
-  return MAKE_RESPONSE(ar);
+  return make_response_sensitive(ar);
   CATCH_ENTRY_FAIL_API_RESPONCE();
 }
 QString MainWindow::get_mining_estimate(const QString& param)
@@ -2493,23 +2530,33 @@ QString MainWindow::reset_wallet_password(const QString& param)
 {
   TRY_ENTRY();
   LOG_API_TIMING();
-  PREPARE_ARG_FROM_JSON(view::reset_pass_request, me);
+  PREPARE_SENSITIVE_ARG_FROM_JSON(view::reset_pass_request, me);
+  if (!tools::apply_base64_password(me.pass_base64, me.pass))
+  {
+    default_ar.error_code = API_RETURN_CODE_BAD_ARG;
+    return make_response_sensitive(default_ar);
+  }
   if (!m_allow_weak_password && !currency::validate_password(me.pass, WALLET_PASSWORD_MIN_LENGTH, WALLET_PASSWORD_MAX_LENGTH))
   {
     default_ar.error_code = API_RETURN_CODE_BAD_ARG_INVALID_PASSWORD;
-    return MAKE_RESPONSE(default_ar);
+    return make_response_sensitive(default_ar);
   }
   default_ar.error_code = m_backend.reset_wallet_password(me.wallet_id, me.pass);
-  return MAKE_RESPONSE(default_ar);
+  return make_response_sensitive(default_ar);
   CATCH_ENTRY_FAIL_API_RESPONCE();
 }
 QString MainWindow::is_wallet_password_valid(const QString& param)
 {
   TRY_ENTRY();
   LOG_API_TIMING();
-  PREPARE_ARG_FROM_JSON(view::reset_pass_request, me);
+  PREPARE_SENSITIVE_ARG_FROM_JSON(view::reset_pass_request, me);
+  if (!tools::apply_base64_password(me.pass_base64, me.pass))
+  {
+    default_ar.error_code = API_RETURN_CODE_BAD_ARG;
+    return make_response_sensitive(default_ar);
+  }
   default_ar.error_code = m_backend.is_wallet_password_valid(me.wallet_id, me.pass);
-  return MAKE_RESPONSE(default_ar);
+  return make_response_sensitive(default_ar);
   CATCH_ENTRY_FAIL_API_RESPONCE();
 }
 
@@ -2592,7 +2639,12 @@ QString MainWindow::is_valid_restore_wallet_text(const QString& param)
 {
   TRY_ENTRY();
   LOG_API_TIMING();
-  PREPARE_ARG_FROM_JSON(view::seed_info_param, rwtp);
+  PREPARE_SENSITIVE_ARG_FROM_JSON(view::seed_info_param, rwtp);
+  if (!tools::apply_base64_seed_password(rwtp.seed_password_base64, rwtp.seed_password))
+  {
+    default_ar.error_code = API_RETURN_CODE_BAD_ARG;
+    return make_response_sensitive(default_ar);
+  }
   return m_backend.is_valid_brain_restore_data(rwtp.seed_phrase, rwtp.seed_password).c_str();
   CATCH_ENTRY2(API_RETURN_CODE_INTERNAL_ERROR);
 }
@@ -2601,11 +2653,15 @@ QString MainWindow::get_seed_phrase_info(const QString& param)
 {
   TRY_ENTRY();
   LOG_API_TIMING();
-  PREPARE_ARG_FROM_JSON(view::seed_info_param, rwtp);
+  PREPARE_SENSITIVE_ARG_FROM_JSON(view::seed_info_param, rwtp);
+  if (!tools::apply_base64_seed_password(rwtp.seed_password_base64, rwtp.seed_password))
+  {
+    default_ar.error_code = API_RETURN_CODE_BAD_ARG;
+    return make_response_sensitive(default_ar);
+  }
   PREPARE_RESPONSE(view::seed_phrase_info, ar);
   ar.error_code = m_backend.get_seed_phrase_info(rwtp.seed_phrase, rwtp.seed_password, ar.response_data).c_str();
-  LOG_PRINT_CYAN("[get_seed_phrase_info]:" << epee::serialization::store_t_to_json(ar), LOG_LEVEL_0);
-  return MAKE_RESPONSE(ar);
+  return make_response_sensitive(ar);
   CATCH_ENTRY_FAIL_API_RESPONCE();
 }
 

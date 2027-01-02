@@ -13,6 +13,7 @@
 #include "tx_pool.h"
 #include "currency_boost_serialization.h"
 #include "currency_core/currency_config.h"
+#include "currency_core/currency_format_utils.h"
 #include "blockchain_storage.h"
 #include "common/boost_serialization_helper.h"
 #include "common/int-util.h"
@@ -27,6 +28,7 @@ DISABLE_VS_WARNINGS(4244 4345 4503) //'boost::foreach_detail_::or_' : decorated 
 
 #define TRANSACTION_POOL_CONTAINER_TRANSACTIONS           "transactions"
 #define TRANSACTION_POOL_CONTAINER_BLACK_TX_LIST          "black_tx_list"
+#define TRANSACTION_POOL_CONTAINER_RAW_NATIVE_TXS_CACHE   "raw_native_txs_cache"
 #define TRANSACTION_POOL_CONTAINER_ALIAS_NAMES            "alias_names"
 #define TRANSACTION_POOL_CONTAINER_ALIAS_ADDRESSES        "alias_addresses"
 #define TRANSACTION_POOL_CONTAINER_KEY_IMAGES             "key_images"
@@ -52,6 +54,7 @@ namespace currency
     m_db(nullptr, m_dummy_rw_lock),
     m_db_transactions(m_db),
     m_db_black_tx_list(m_db),
+    m_db_raw_native_txs_cache(m_db),
     m_db_solo_options(m_db), 
 //    m_db_key_images_set(m_db),
     m_db_alias_names(m_db),
@@ -104,19 +107,21 @@ namespace currency
   //---------------------------------------------------------------------------------
   bool tx_memory_pool::add_tx(const transaction &tx, const crypto::hash &id, uint64_t blob_size, tx_verification_context& tvc, bool kept_by_block, bool from_core)
   {
-    // ------------------ UNSECURE CODE FOR TESTS ---------------------
-    if (m_unsecure_disable_tx_validation_on_addition)
-    {
-      uint64_t tx_fee = 0;
-      CHECK_AND_ASSERT_MES(get_tx_fee(tx, tx_fee), false, "get_tx_fee failed");
-      do_insert_transaction(tx, id, blob_size, kept_by_block, tx_fee, null_hash, 0);
-      tvc.m_added_to_pool = true;
-      tvc.m_should_be_relayed = true;
-      tvc.m_verification_failed = false;
-      tvc.m_verification_impossible = false;
-      return true;
-    }
-    // ---------------- END OF UNSECURE CODE FOR TESTS -------------------
+      // UNSECURE CODE FOR TESTS
+      if (m_unsecure_disable_tx_validation_on_addition)
+      {
+        uint64_t tx_fee = 0;
+        CHECK_AND_ASSERT_MES(get_tx_fee(tx, tx_fee), false, "get_tx_fee failed");
+        tx_verification_context tvc_empty = {};
+        bool r = do_insert_transaction(tx, id, blob_size, kept_by_block, tx_fee, null_hash, 0, from_core, tvc_empty);
+        CHECK_AND_ASSERT_MES(r, false, "do_insert_transaction failed");
+        tvc.m_added_to_pool = true;
+        tvc.m_should_be_relayed = true;
+        tvc.m_verification_failed = false;
+        tvc.m_verification_impossible = false;
+        return true;
+      }
+      // ---------------- END OF UNSECURE CODE FOR TESTS -------------------
 
     bool r = false;
 
@@ -250,9 +255,44 @@ namespace currency
           return m_blockchain.validate_asset_operation(avc, m_blockchain.get_current_blockchain_size());
         }, true);
       CHECK_AND_ASSERT_MES_CUSTOM(r, false, { tvc.m_verification_failed = true; }, "post-HF4 tx: asset operation is invalid");
+
+      // Zano 2.2.3.613: reject pool tx without valid surjection proof and range proofs.
+      // Blocks verify these at acceptance; the pool must reject invalid txs at admission so they never enter
+      // the mempool and are never relayed to peers.
+      r = verify_asset_surjection_proof(tx, id);
+      CHECK_AND_ASSERT_MES_CUSTOM(r, false, { tvc.m_verification_failed = true; }, "post-HF4 tx: asset surjection proof is invalid");
+
+      std::vector<zc_outs_range_proofs_with_commitments> range_proofs_agregated;
+      r = m_blockchain.collect_rangeproofs_data_from_tx(tx, id, range_proofs_agregated) &&
+          verify_multiple_zc_outs_range_proofs(range_proofs_agregated);
+      CHECK_AND_ASSERT_MES_CUSTOM(r, false, { tvc.m_verification_failed = true; }, "post-HF4 tx: range proofs are invalid");
     }
 
-    do_insert_transaction(tx, id, blob_size, kept_by_block, tx_fee, ch_inp_res ? max_used_block_id : null_hash, ch_inp_res ? max_used_block_height : 0);
+    // Zano 2.2.3.613: compute raw hash and reject blacklisted txs at admission
+    tvc.tx_raw_hash = null_hash;
+    bool r_raw = get_transaction_raw_hash(tx, tvc.tx_raw_hash);
+    CHECK_AND_ASSERT_MES(r_raw, false, "Failed to get raw hash for tx " << id);
+
+    if (is_tx_raw_id_blacklisted(tx))
+    {
+      tvc.m_added_to_pool = false;
+      tvc.m_should_be_relayed = false;
+      tvc.m_verification_failed = true;
+      return kept_by_block;
+    }
+
+    if (kept_by_block)
+    {
+      if (!is_raw_tx_id_cached_as_natrive_to_pool(tvc.tx_raw_hash))
+      {
+        tvc.m_added_to_pool = false;
+        tvc.m_should_be_relayed = false;
+        tvc.m_verification_failed = false;
+        return true;
+      }
+    }
+
+    do_insert_transaction(tx, id, blob_size, kept_by_block, tx_fee, ch_inp_res ? max_used_block_id : null_hash, ch_inp_res ? max_used_block_height : 0, from_core, tvc);
     
     TIME_MEASURE_FINISH_PD(tx_processing_time);
     tvc.m_added_to_pool = true;
@@ -285,7 +325,7 @@ namespace currency
   });
 
 
-  bool tx_memory_pool::do_insert_transaction(const transaction &tx, const crypto::hash &id, uint64_t blob_size, bool kept_by_block, uint64_t fee, const crypto::hash& max_used_block_id, uint64_t max_used_block_height)
+  bool tx_memory_pool::do_insert_transaction(const transaction &tx, const crypto::hash &id, uint64_t blob_size, bool kept_by_block, uint64_t fee, const crypto::hash& max_used_block_id, uint64_t max_used_block_height, bool from_core, tx_verification_context& tvc)
   {
     TIME_MEASURE_START_PD(begin_tx_time);
     m_db.begin_transaction();
@@ -301,7 +341,6 @@ namespace currency
       committed = true;
       TIME_MEASURE_FINISH_PD(db_commit_time);
     });
-    //CHECK_AND_ASSERT_MES_CUSTOM(!m_db_transactions.get(id), false, (tvc.m_added_to_pool = false, tvc.m_verification_failed = true), "internal error: failed to add transaction " << id << "     to the pool as it already exists");
     tx_details td = AUTO_VAL_INIT(td);
     td.blob_size = blob_size;
     td.tx = tx;
@@ -313,8 +352,24 @@ namespace currency
     td.last_failed_id = null_hash;
     td.receive_time = get_core_time();
 
+    if (tvc.tx_raw_hash == null_hash)
+    {
+      bool r = get_transaction_raw_hash(tx, tvc.tx_raw_hash);
+      CHECK_AND_ASSERT_MES(r, false, "Failed to get raw hash for tx " << id);
+    }
+    td.raw_tx_hash = tvc.tx_raw_hash;
+
     m_db_transactions.set(id, td);
-    on_tx_add(id, tx, kept_by_block);
+
+    if (!kept_by_block)
+    {
+      if (!is_raw_tx_id_cached_as_natrive_to_pool(tvc.tx_raw_hash))
+      {
+        add_raw_tx_id_cached_as_natrive_to_pool(tvc.tx_raw_hash);
+      }
+    }
+
+    on_tx_add(id, tx, kept_by_block, from_core, tvc);
 
     TIME_MEASURE_FINISH_PD(update_db_time);
     seh.reset();
@@ -792,7 +847,7 @@ namespace currency
     return false;
   }
   //--------------------------------------------------------------------------------- 
-  bool tx_memory_pool::on_tx_add(crypto::hash tx_id, const transaction& tx, bool kept_by_block)
+  bool tx_memory_pool::on_tx_add(crypto::hash tx_id, const transaction& tx, bool kept_by_block, bool from_core, const tx_verification_context& tvc)
   {
     insert_key_images(tx_id, tx, kept_by_block);
     insert_alias_info(tx);
@@ -912,6 +967,7 @@ namespace currency
     m_db.begin_transaction();
     m_db_transactions.clear();
     m_db_black_tx_list.clear();
+    m_db_raw_native_txs_cache.clear();
     m_db.commit_transaction();
     CIRITCAL_OPERATION(m_key_images,clear());
   }
@@ -1183,7 +1239,8 @@ namespace currency
       uint64_t current_reward;
       if (!get_block_reward(pos, median_size, current_size + CURRENCY_COINBASE_BLOB_RESERVED_SIZE, already_generated_coins, current_reward, height))
       {
-        break; // current block size is too big
+        txs[i] = SIZE_MAX; // current tx too big to fit — skip it (but keep scanning remaining txs), Zano 2.2.3.613
+        continue;
       }
 
       if (best_money < current_reward + current_fee) {
@@ -1275,6 +1332,8 @@ namespace currency
 
       res = m_db_transactions.init(TRANSACTION_POOL_CONTAINER_TRANSACTIONS);
       CHECK_AND_ASSERT_MES(res, false, "Unable to init db container");
+      res = m_db_raw_native_txs_cache.init(TRANSACTION_POOL_CONTAINER_RAW_NATIVE_TXS_CACHE);
+      CHECK_AND_ASSERT_MES(res, false, "Unable to init db container");
       res = m_db_black_tx_list.init(TRANSACTION_POOL_CONTAINER_BLACK_TX_LIST);
       CHECK_AND_ASSERT_MES(res, false, "Unable to init db container");
       res = m_db_alias_names.init(TRANSACTION_POOL_CONTAINER_ALIAS_NAMES);
@@ -1285,6 +1344,7 @@ namespace currency
       CHECK_AND_ASSERT_MES(res, false, "Unable to init db container");
 
       m_db_transactions.set_cache_size(1000);
+      m_db_raw_native_txs_cache.set_cache_size(1000);
       m_db_alias_names.set_cache_size(10000);
       m_db_alias_addresses.set_cache_size(10000);
       m_db_black_tx_list.set_cache_size(1000);
@@ -1475,6 +1535,40 @@ namespace currency
 
     return true;
   }
+
+  //---------------------------------------------------------------------------------
+  bool tx_memory_pool::is_tx_raw_id_blacklisted(const currency::transaction& tx) const
+  {
+    crypto::hash raw_hash = AUTO_VAL_INIT(raw_hash);
+    bool r = get_transaction_raw_hash(tx, raw_hash);
+    CHECK_AND_ASSERT_MES(r, true, "Failed to get raw transaction hash");
+    return is_tx_raw_id_blacklisted(raw_hash);
+  }
+  //---------------------------------------------------------------------------------
+  bool tx_memory_pool::is_tx_raw_id_blacklisted(const crypto::hash& raw_tx_id) const
+  {
+    return m_db_black_tx_list.get(raw_tx_id) != nullptr;
+  }
+  //---------------------------------------------------------------------------------
+  bool tx_memory_pool::is_raw_tx_id_cached_as_natrive_to_pool(const crypto::hash& raw_id) const
+  {
+    if (m_db_raw_native_txs_cache.get(raw_id))
+      return true;
+    return false;
+  }
+  //---------------------------------------------------------------------------------
+  bool tx_memory_pool::add_raw_tx_id_cached_as_natrive_to_pool(const crypto::hash& raw_id)
+  {
+    if (m_db_raw_native_txs_cache.get(raw_id))
+      return true;
+
+    m_db.begin_transaction();
+    m_db_raw_native_txs_cache.set(raw_id, get_core_time());
+    m_db.commit_transaction();
+
+    return true;
+  }
+
 }
 
 #undef LOG_DEFAULT_CHANNEL 

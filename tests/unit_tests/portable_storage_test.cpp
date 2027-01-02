@@ -138,7 +138,9 @@ TEST(portable_storage_tests, json_string_escaping)
     const std::string json = epee::serialization::store_t_to_json(sent);
     ASSERT_EQ(json_document(escaped), json);
     if (is_valid_utf8(bytes))
+    {
       ASSERT_EQ(bytes, standard_reader(json));
+    }
     ASSERT_TRUE(epee::serialization::load_t_from_json(received, json));
     ASSERT_EQ(bytes, received.str);
   }

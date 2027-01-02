@@ -11,13 +11,14 @@ namespace currency
   /************************************************************************/
   /*                                                                      */
   /************************************************************************/
-  struct tx_verification_context
-  {
+struct tx_verification_context
+{
     bool m_should_be_relayed;
     bool m_verification_failed; //bad tx, should drop connection
     bool m_verification_impossible; //the transaction is related to alternative blockchain
     bool m_added_to_pool; 
-  };
+    crypto::hash tx_raw_hash = null_hash;
+};
 
   struct block_verification_context
   {

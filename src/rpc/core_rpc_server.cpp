@@ -1200,7 +1200,14 @@ namespace currency
   bool core_rpc_server::on_get_assets_list(const COMMAND_RPC_GET_ASSETS_LIST::request& req, COMMAND_RPC_GET_ASSETS_LIST::response& res, connection_context& cntx)
   {
     CHECK_CORE_READY();
-    if (!m_core.get_blockchain_storage().get_assets(req.offset, req.count, res.assets))
+    if (!req.count || req.count > COMMAND_RPC_GET_ASSETS_LIST::max_count || (req.after_asset_id && req.offset))
+    {
+      res.status = API_RETURN_CODE_BAD_ARG;
+      return true;
+    }
+
+    const crypto::public_key* after_asset_id = req.after_asset_id ? &*req.after_asset_id : nullptr;
+    if (!m_core.get_blockchain_storage().get_assets(req.offset, req.count, res.assets, after_asset_id))
     {
       res.status = API_RETURN_CODE_NOT_FOUND;
       return true;
@@ -1905,7 +1912,11 @@ namespace currency
 
     // get pool transactions
     std::list<transaction> pool_txs;
-    LOCAL_CHECK_INT_ERR(m_core.get_tx_pool().get_transactions(pool_txs), "cannot get txs from pool");
+    const auto& pool = m_core.get_tx_pool();
+    if (COMMAND_RPC_FIND_OUTS_IN_RECENT_BLOCKS::should_scan_mempool(pool.get_transactions_count()))
+    {
+      LOCAL_CHECK_INT_ERR(pool.get_transactions(pool_txs), "cannot get txs from pool");
+    }
 
     // processor lambda
     auto process_tx = [&](const transaction& tx, const crypto::hash& tx_id, const int64_t height) {

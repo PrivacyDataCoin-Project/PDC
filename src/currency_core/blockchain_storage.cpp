@@ -4260,14 +4260,20 @@ bool blockchain_storage::get_asset_info(const crypto::public_key& asset_id, asse
   return true;
 }
 //------------------------------------------------------------------
-uint64_t blockchain_storage::get_assets(uint64_t offset, uint64_t count, std::list<asset_descriptor_with_id>& assets) const
+uint64_t blockchain_storage::get_assets(uint64_t offset, uint64_t count, std::list<asset_descriptor_with_id>& assets, const crypto::public_key* after_asset_id) const
 {
   CRITICAL_REGION_LOCAL(m_read_lock);
   assets.clear();
+  if (!count)
+    return 0;
+
   m_db_assets.enumerate_items([&](uint64_t i, const crypto::public_key& asset_id, const std::list<asset_descriptor_operation>& asset_descriptor_history)
   {
     if (i < offset)
       return true; // continue
+
+    if (i == 0 && after_asset_id && asset_id == *after_asset_id)
+      return true;
 
     CHECK_AND_ASSERT_THROW_MES(asset_descriptor_history.size(), "unexpectedly, the asset_descriptor_history is empty; asset_id: " << asset_id);
     CHECK_AND_ASSERT_THROW_MES(asset_descriptor_history.back().opt_descriptor.has_value(), "the last element of asset_descriptor_history doesn't have descriptor; asset_id: " << asset_id);
@@ -4282,7 +4288,7 @@ uint64_t blockchain_storage::get_assets(uint64_t offset, uint64_t count, std::li
       return false; // stop
     }
     return true; // continue
-  });
+  }, after_asset_id);
   return assets.size();
 }
 //------------------------------------------------------------------
@@ -4918,6 +4924,10 @@ bool blockchain_storage::prevalidate_alias_info(const transaction& tx, const ext
 
   bool r = validate_alias_name(eae.m_alias);
   CHECK_AND_ASSERT_MES(r, false, "failed to validate alias name!");
+
+  // Zano 2.2.3.613: enforce alias comment size limit at core level (not only GUI)
+  CHECK_AND_ASSERT_MES(eae.m_text_comment.size() <= ALIAS_COMMENT_MAX_SIZE_BYTES, false, "alias comment is too long");
+
   bool already_have_alias = false;
   {
     CRITICAL_REGION_LOCAL(m_read_lock);

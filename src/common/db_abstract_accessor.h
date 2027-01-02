@@ -599,16 +599,18 @@ namespace tools
       void enumerate_keys(t_cb cb) const 
       {
         keys_accessor_cb<t_cb, t_key> local_enum_handler(cb);
-        bdb.get_backend()->enumerate(m_h, &local_enum_handler);
+        bdb.get_backend()->enumerate(m_h, &local_enum_handler, nullptr, 0, false);
       }
 
       // callback format: bool cb(uint64_t index, const key_t& key, const value_t& value)
       // cb should return true to continue, false -- to stop enumeration 
       template<class t_cb>
-      void enumerate_items(t_cb cb)const 
+      void enumerate_items(t_cb cb, const t_key* start_key = nullptr)const
       {
         items_accessor_cb<t_cb, t_key, t_value, access_strategy_selector<is_t_access_strategy> > local_enum_handler(cb);
-        bdb.get_backend()->enumerate(m_h, &local_enum_handler);
+        size_t start_key_size = 0;
+        const char* start_key_data = start_key ? key_to_ptr(*start_key, start_key_size) : nullptr;
+        bdb.get_backend()->enumerate(m_h, &local_enum_handler, start_key_data, start_key_size, start_key != nullptr);
       }
 
       template<class t_explicit_key, class t_explicit_value, class t_strategy>

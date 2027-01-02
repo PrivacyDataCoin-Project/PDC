@@ -462,7 +462,14 @@ namespace tools
   bool wallet_rpc_server::on_getwallet_restore_info(const wallet_public::COMMAND_RPC_GET_WALLET_RESTORE_INFO::request& req, wallet_public::COMMAND_RPC_GET_WALLET_RESTORE_INFO::response& res, epee::json_rpc::error& er, connection_context& cntx)
   {
     WALLET_RPC_BEGIN_TRY_ENTRY();
-    res.seed_phrase = w.get_wallet()->get_account().get_seed_phrase(req.seed_password);
+    std::string seed_password = req.seed_password;
+    if (!tools::apply_base64_seed_password(req.seed_password_base64, seed_password))
+    {
+      er.code = WALLET_RPC_ERROR_CODE_WRONG_ARGUMENT;
+      er.message = "Invalid seed password encoding";
+      return false;
+    }
+    res.seed_phrase = w.get_wallet()->get_account().get_seed_phrase(seed_password);
     return true;
     WALLET_RPC_CATCH_TRY_ENTRY();
   }
@@ -470,7 +477,14 @@ namespace tools
   bool wallet_rpc_server::on_get_seed_phrase_info(const wallet_public::COMMAND_RPC_GET_SEED_PHRASE_INFO::request& req, wallet_public::COMMAND_RPC_GET_SEED_PHRASE_INFO::response& res, epee::json_rpc::error& er, connection_context& cntx)
   {
     WALLET_RPC_BEGIN_TRY_ENTRY();
-    tools::get_seed_phrase_info(req.seed_phrase, req.seed_password, res);
+    std::string seed_password = req.seed_password;
+    if (!tools::apply_base64_seed_password(req.seed_password_base64, seed_password))
+    {
+      er.code = WALLET_RPC_ERROR_CODE_WRONG_ARGUMENT;
+      er.message = "Invalid seed password encoding";
+      return false;
+    }
+    tools::get_seed_phrase_info(req.seed_phrase, seed_password, res);
     return true;
     WALLET_RPC_CATCH_TRY_ENTRY();
   }

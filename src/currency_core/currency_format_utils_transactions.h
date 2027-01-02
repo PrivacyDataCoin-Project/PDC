@@ -350,6 +350,7 @@ namespace currency
   std::string transform_tx_to_str(const transaction& tx);
   transaction transform_str_to_tx(const std::string& tx_str);
 
+  bool get_transaction_raw_hash(const transaction& tx, crypto::hash& h);
 
 
 } // namespace currency

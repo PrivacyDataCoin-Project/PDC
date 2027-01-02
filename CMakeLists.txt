@@ -14,7 +14,7 @@ message("OPENSSL_SSL_LIBRARY: ${OPENSSL_SSL_LIBRARY}")
 
 
 
-set(VERSION "3.3.7")
+set(VERSION "3.3.8")
 
 if(POLICY CMP0043)
   cmake_policy(SET CMP0043 NEW)
@@ -24,6 +24,10 @@ if(POLICY CMP0043)
 endif()
 if(POLICY CMP0144)
   cmake_policy(SET CMP0144 NEW)
+endif()
+if(POLICY CMP0167)
+  cmake_policy(SET CMP0167 NEW)
+  set(CMAKE_POLICY_DEFAULT_CMP0167 NEW)
 endif()
 
 

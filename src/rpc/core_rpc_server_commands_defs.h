@@ -21,6 +21,7 @@
 #include "common/error_codes.h"
 #include <cstdint>
 #include <list>
+#include <optional>
 #include <string>
 #include <vector>
 #include <currency_core/account.h>
@@ -156,14 +157,18 @@ namespace currency
   {
     DOC_COMMAND("Return list of assets registered in Pdc blockchain");
 
+    static constexpr uint64_t max_count = 1000;
+
     struct request
     {
       uint64_t offset = 0;
       uint64_t count = 100;
+      std::optional<crypto::public_key> after_asset_id = std::nullopt;
 
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE(offset)                     DOC_DSCR("Offset for the item to start copying") DOC_EXMP(0)     DOC_END
         KV_SERIALIZE(count)                      DOC_DSCR("Number of items to recieve")           DOC_EXMP(100)   DOC_END
+        KV_SERIALIZE_POD_AS_HEX_STRING(after_asset_id) DOC_DSCR("Return assets strictly after this asset ID, requires offset = 0 and count > 0") DOC_EXMP("f74bb56a5b4fa562e679ccaadd697463498a66de4f1760b2cd40f11c3a00a7a8") DOC_END
       END_KV_SERIALIZE_MAP()
     };
 
@@ -353,6 +358,11 @@ namespace currency
     DOC_COMMAND("Retrieves information about outputs in recent blocks that are targeted for the given address with the corresponding secret view key.")
   
     static constexpr uint64_t blocks_limit_default = 5;
+    static constexpr size_t pool_scan_tx_limit = 512;
+    static constexpr bool should_scan_mempool(size_t tx_count) noexcept
+    {
+      return tx_count <= pool_scan_tx_limit;
+    }
 
     struct request
     {

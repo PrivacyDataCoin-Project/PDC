@@ -622,7 +622,9 @@ void check_add_entry(const addr_entry_t& ae)
 
   std::string payment_id;
   if (!ae.payment_id_hex.empty())
+  {
     ASSERT_TRUE(epee::string_tools::parse_hexstr_to_binbuff(ae.payment_id_hex, payment_id));
+  }
 
   const std::string encoded = payment_id.empty()
     ? currency::get_account_address_as_str(addr)

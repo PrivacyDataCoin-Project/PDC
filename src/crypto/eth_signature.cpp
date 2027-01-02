@@ -172,11 +172,42 @@ bool verify_ethereum_signature(const crypto::hash& m, const crypto::eth_signatur
   }
 
   // Verify the signature
+  // Reject non-canonical high-S signatures (ECDSA malleability). Zano 2.2.3.613 rejects s > order/2.
+  const EC_GROUP* group = EC_KEY_get0_group(ec_key);
+  BIGNUM* order = BN_new();
+  if (!group || !order || !EC_GROUP_get_order(group, order, nullptr)) {
+    BN_free(order);
+    EC_KEY_free(ec_key);
+    ECDSA_SIG_free(sig);
+    return false;
+  }
+
+  // half_order = order / 2
+  BIGNUM* half_order = BN_new();
+  if (!half_order || !BN_rshift1(half_order, order)) {
+    BN_free(order);
+    BN_free(half_order);
+    EC_KEY_free(ec_key);
+    ECDSA_SIG_free(sig);
+    return false;
+  }
+
+  int s_too_large = BN_cmp(bn_s, half_order) > 0;
+
+  BN_free(order);
+  BN_free(half_order);
+
+  if (s_too_large) {
+    EC_KEY_free(ec_key);
+    ECDSA_SIG_free(sig);
+    return false;
+  }
+
+  // Verify the signature
   int verification_result = ECDSA_do_verify(hash, 32, sig, ec_key);
 
   ECDSA_SIG_free(sig);
   EC_KEY_free(ec_key);
-
 
   return verification_result == 1;
 }
@@ -378,6 +409,39 @@ namespace crypto
       return true;
 #else
       return verify_ethereum_signature(m, sig, pub_key);
+#endif
+    }
+    catch(...)
+    {
+      return false;
+    }
+  }
+
+  bool is_eth_pub_key_valid_nonzero(const eth_public_key& pub_key) noexcept
+  {
+    try
+    {
+#ifdef USE_OPEN_SSL_FOR_ECDSA
+      EC_KEY* ec_key = create_ec_key_from_compressed_public_key((const unsigned char*)&pub_key.data[0]);
+      if (!ec_key)
+        return false;
+
+      auto slh_0 = epee::misc_utils::create_scope_leave_handler([&](){ EC_KEY_free(ec_key); });
+
+      const EC_GROUP* group = EC_KEY_get0_group(ec_key);
+      const EC_POINT* point = EC_KEY_get0_public_key(ec_key);
+      if (!group || !point)
+        return false;
+
+      if (EC_POINT_is_at_infinity(group, point))
+        return false;
+
+      return true;
+#else
+      secp256k1_pubkey uncompressed_pub_key{};
+      if (!secp256k1_ec_pubkey_parse(secp256k1_context_static, &uncompressed_pub_key, pub_key.data, sizeof pub_key))
+        return false;
+      return true;
 #endif
     }
     catch(...)

@@ -1437,6 +1437,28 @@ namespace crypto
   {
     // hs won't touch memory if size is 0, so it's safe
     return hash_helper_t::hs(data(), sizeof(scalar_t) * size());
-  } 
+  }
+
+  // checks ed25519 public key for being valid and nonzero
+  // ed25519 keys are also checked for 7 nonzero small-order points
+  // Note: ed25519 keys aren't checked for main subgroup membership, so you need to check it manually when needed
+  template<typename T>
+  inline bool is_pub_key_valid_nonzero(const T& pk);
+
+  template<>
+  inline bool is_pub_key_valid_nonzero(const public_key& pk)
+  {
+    point_t p{};
+    if (!p.from_public_key(pk))
+      return false;
+    p.modify_mul8();
+    return !p.is_zero();
+  }
+
+  template<>
+  inline bool is_pub_key_valid_nonzero(const eth_public_key& pk)
+  {
+    return is_eth_pub_key_valid_nonzero(pk);
+  }
 
 } // namespace crypto

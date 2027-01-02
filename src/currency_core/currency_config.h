@@ -129,8 +129,14 @@ static_assert(CURRENCY_PUBLIC_INTEG_ADDRESS_BASE58_PREFIX != CURRENCY_PUBLIC_INT
 #define P2P_NETWORK_ID_TESTNET_FLAG                     0
 #define P2P_MAINTAINERS_PUB_KEY                         P2P_MAINTAINERS_MAINNET
 #define DIFFICULTY_POS_STARTER                          1
+
+// Zano 2.2.3.613: limit concurrent back-pings to avoid connection slot exhaustion
+#define P2P_MAX_PENDING_BACK_PINGS                      64
 #else 
 #define P2P_DEFAULT_PORT                                (19211 + CURRENCY_FORMATION_VERSION)
+
+// Zano 2.2.3.613: limit concurrent back-pings to avoid connection slot exhaustion
+#define P2P_MAX_PENDING_BACK_PINGS                      64
 #define RPC_DEFAULT_PORT                                19111
 #define STRATUM_DEFAULT_PORT                            19888
 #define STRARUM_DEFAULT_PORT                            59113
