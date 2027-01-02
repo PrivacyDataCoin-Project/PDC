@@ -4924,6 +4924,10 @@ bool blockchain_storage::prevalidate_alias_info(const transaction& tx, const ext
 
   bool r = validate_alias_name(eae.m_alias);
   CHECK_AND_ASSERT_MES(r, false, "failed to validate alias name!");
+
+  // Zano 2.2.3.613: enforce alias comment size limit at core level (not only GUI)
+  CHECK_AND_ASSERT_MES(eae.m_text_comment.size() <= ALIAS_COMMENT_MAX_SIZE_BYTES, false, "alias comment is too long");
+
   bool already_have_alias = false;
   {
     CRITICAL_REGION_LOCAL(m_read_lock);

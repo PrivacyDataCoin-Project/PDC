@@ -51,6 +51,7 @@ namespace currency
       uint64_t last_failed_height;
       crypto::hash last_failed_id;
       time_t receive_time;
+      crypto::hash raw_tx_hash = null_hash;
 
       BEGIN_SERIALIZE_OBJECT()
         FIELD(tx)
@@ -62,7 +63,8 @@ namespace currency
         FIELD(last_failed_height)
         FIELD(last_failed_id)
         FIELD(receive_time)
-        END_SERIALIZE()
+        FIELD(raw_tx_hash)
+      END_SERIALIZE()
 
     };
 
@@ -88,7 +90,7 @@ namespace currency
     bool add_tx(const transaction &tx, const crypto::hash &id, uint64_t blob_size, tx_verification_context& tvc, bool kept_by_block, bool from_core = false);
     bool add_tx(const transaction &tx, tx_verification_context& tvc, bool kept_by_block, bool from_core = false);
 
-    bool do_insert_transaction(const transaction &tx, const crypto::hash &id, uint64_t blob_size, bool kept_by_block, uint64_t fee, const crypto::hash& max_used_block_id, uint64_t max_used_block_height);
+    bool do_insert_transaction(const transaction &tx, const crypto::hash &id, uint64_t blob_size, bool kept_by_block, uint64_t fee, const crypto::hash& max_used_block_id, uint64_t max_used_block_height, bool from_core, tx_verification_context& tvc);
     //gets tx and remove it from pool
     bool take_tx(const crypto::hash &id, transaction &tx, size_t& blob_size, uint64_t& fee);
 
@@ -147,6 +149,10 @@ namespace currency
     void remove_incompatible_txs(); // made public to be called after the BCS is loaded and hardfork info is ready
 
     bool is_tx_blacklisted(const crypto::hash& id) const;
+    bool is_tx_raw_id_blacklisted(const currency::transaction& tx) const;
+    bool is_tx_raw_id_blacklisted(const crypto::hash& raw_tx_id) const;
+    bool is_raw_tx_id_cached_as_natrive_to_pool(const crypto::hash& raw_id) const;
+    bool add_raw_tx_id_cached_as_natrive_to_pool(const crypto::hash& raw_id);
 
 #ifdef TX_POOL_USE_UNSECURE_TEST_FUNCTIONS
     void unsecure_disable_tx_validation_on_addition(bool validation_disabled) { m_unsecure_disable_tx_validation_on_addition = validation_disabled; }
@@ -154,7 +160,7 @@ namespace currency
 
   private:
     txpool_notify m_txpool_notify;
-    bool on_tx_add(crypto::hash tx_id, const transaction& tx, bool kept_by_block);
+    bool on_tx_add(crypto::hash tx_id, const transaction& tx, bool kept_by_block, bool from_core, const tx_verification_context& tvc);
     bool on_tx_remove(const crypto::hash &tx_id, const transaction& tx, bool kept_by_block);
     bool insert_key_images(const crypto::hash& tx_id, const transaction& tx, bool kept_by_block);
     bool remove_key_images(const crypto::hash &tx_id, const transaction& tx, bool kept_by_block);
@@ -186,6 +192,7 @@ namespace currency
 
     transactions_container m_db_transactions;
     hash_container  m_db_black_tx_list;
+    hash_container  m_db_raw_native_txs_cache;
     aliases_container m_db_alias_names;
     address_to_aliases_container m_db_alias_addresses;
     solo_options_container m_db_solo_options;

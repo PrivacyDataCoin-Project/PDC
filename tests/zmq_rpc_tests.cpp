@@ -364,15 +364,15 @@ TEST_F(zmq_rpc, committed_block_and_pool_hooks_skip_duplicates_and_rejections)
   });
   const auto id = currency::get_transaction_hash(genesis.miner_tx);
   const auto size = currency::get_object_blobsize(genesis.miner_tx);
-  ASSERT_TRUE(pool.do_insert_transaction(genesis.miner_tx, id, size, false, 123, currency::null_hash, 0));
-  ASSERT_TRUE(pool.do_insert_transaction(genesis.miner_tx, id, size, false, 123, currency::null_hash, 0));
+  currency::tx_verification_context tvc{};
+  ASSERT_TRUE(pool.do_insert_transaction(genesis.miner_tx, id, size, false, 123, currency::null_hash, 0, false, tvc));
+  ASSERT_TRUE(pool.do_insert_transaction(genesis.miner_tx, id, size, false, 123, currency::null_hash, 0, false, tvc));
   EXPECT_EQ(1u, pool_events);
   auto kept_id = id;
   kept_id.data[0] ^= 1;
-  ASSERT_TRUE(pool.do_insert_transaction(genesis.miner_tx, kept_id, size, true, 123, currency::null_hash, 0));
+  ASSERT_TRUE(pool.do_insert_transaction(genesis.miner_tx, kept_id, size, true, 123, currency::null_hash, 0, false, tvc));
   EXPECT_EQ(1u, pool_events);
   currency::transaction invalid_tx{};
-  currency::tx_verification_context tvc{};
   EXPECT_FALSE(core.handle_incoming_tx(invalid_tx, tvc, false));
   EXPECT_EQ(1u, pool_events);
 }
@@ -659,8 +659,9 @@ TEST_F(zmq_rpc, native_chain_pool_and_mining_notifications_over_pub)
 
   auto& pool = core.get_tx_pool();
   const auto id = currency::get_transaction_hash(genesis.miner_tx);
+  currency::tx_verification_context tvc{};
   ASSERT_TRUE(pool.do_insert_transaction(genesis.miner_tx, id, currency::get_object_blobsize(genesis.miner_tx),
-    false, 123, currency::null_hash, 0));
+    false, 123, currency::null_hash, 0, false, tvc));
   const auto pool_json = expect_pub_event(sub.get(), "json-minimal-txpool_add", true);
   EXPECT_NE(std::string::npos, pool_json.find("\"fee\":123"));
   const auto full_pool = expect_pub_event(sub.get(), "json-full-txpool_add", true);
@@ -696,8 +697,9 @@ TEST_F(zmq_rpc, pub_defaults_to_minimal_topics_without_full_flag)
 
   auto& pool = core.get_tx_pool();
   const auto id = currency::get_transaction_hash(genesis.miner_tx);
+  currency::tx_verification_context tvc{};
   ASSERT_TRUE(pool.do_insert_transaction(genesis.miner_tx, id, currency::get_object_blobsize(genesis.miner_tx),
-    false, 123, currency::null_hash, 0));
+    false, 123, currency::null_hash, 0, false, tvc));
   const auto pool_json = expect_pub_event(sub.get(), "json-minimal-txpool_add", true);
   EXPECT_NE(std::string::npos, pool_json.find("\"fee\":123"));
 
